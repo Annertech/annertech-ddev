@@ -146,11 +146,9 @@ dependencies:
 # post_install_actions are executed in the context of the target project's .ddev directory.
 post_install_actions:
   - |
-    #ddev-description: Remove the legacy Annertech PHPUnit command
-    file="commands/web/phpunit"
-    if [ -f "$file" ] && [ ! -L "$file" ] &&
-       [ "$(git hash-object --no-filters -- "$file")" = "PASTE_BLOB_ID_HERE" ]; then
-      rm -- "$file"
+    # Remove the legacy Annertech PHPUnit command.
+    if [ -f ${DDEV_APPROOT}/.ddev/commands/web/phpunit ]; then
+      rm ${DDEV_APPROOT}/.ddev/commands/web/phpunit
     fi
   # Populate .env.anner, migrate from old one if needed
   - |
