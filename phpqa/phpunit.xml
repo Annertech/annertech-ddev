@@ -12,7 +12,7 @@
          cacheResult="false"
          failOnWarning="true"
          defaultTestSuite="custom"
-         xsi:noNamespaceSchemaLocation="https://schema.phpunit.de/10.5/phpunit.xsd"
+         xsi:noNamespaceSchemaLocation="https://schema.phpunit.de/11.5/phpunit.xsd"
          cacheDirectory=".phpunit.cache">
   <php>
     <ini name="error_reporting" value="32767" />
@@ -28,7 +28,7 @@
   </extensions>
   <testsuites>
     <testsuite name="custom">
-      <directory suffix="Test.php">../../web/modules/custom/*/tests</directory>
+      <directory>../../web/modules/custom/*/tests</directory>
     </testsuite>
   </testsuites>
 </phpunit>
