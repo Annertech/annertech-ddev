@@ -118,8 +118,9 @@ project_files:
   - scripts
   - commands/host
   - commands/web
+  - phpqa
   - nginx
-  - phpunit.xml
+
   # - some-directory/file1.txt
   # - some-directory/file2.txt
   # - extra_files_dir_created_by_this_template/
