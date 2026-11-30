@@ -119,6 +119,7 @@ project_files:
   - commands/host
   - commands/web
   - phpqa
+  - docker-compose.phpqa.yml
   - nginx
 
   # - some-directory/file1.txt
