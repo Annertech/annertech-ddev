@@ -1,3 +1,4 @@
+#ddev-generated
 services:
   phpqa:
     container_name: ddev-${DDEV_SITENAME}-phpqa
