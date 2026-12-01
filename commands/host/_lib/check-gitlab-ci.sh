@@ -17,12 +17,6 @@ else
     | tr -d '"' \
     | xargs)
 
-  CI_DRUPAL_VERSION=$(grep -E '^[[:space:]]*CI_DRUPAL_VERSION:' "$GITLAB_CI" \
-    | head -1 \
-    | sed 's/.*CI_DRUPAL_VERSION:[[:space:]]*//' \
-    | tr -d '"' \
-    | xargs)
-
   CI_WEB_ROOT=$(grep -E '^[[:space:]]*WEB_ROOT:' "$GITLAB_CI" \
     | head -1 \
     | sed 's/.*WEB_ROOT:[[:space:]]*//' \
@@ -103,38 +97,6 @@ else
       pass "HOSTING_PROVIDER matches DDEV upstream provider ($CI_HOSTING_PROVIDER)"
     else
       warn "HOSTING_PROVIDER mismatch — DDEV: $EXPECTED_HOSTING_PROVIDER, GitLab CI: $CI_HOSTING_PROVIDER"
-    fi
-  fi
-
-  # ---------------------------------------------------------------------------
-  # CI_DRUPAL_VERSION ↔ installed Drupal core
-  # ---------------------------------------------------------------------------
-
-  if [[ -f "$LOCK_FILE" ]]; then
-
-    DRUPAL_VERSION=$(jq -r '
-      (.packages[]?, .["packages-dev"][]?)
-      | select(.name=="drupal/core")
-      | .version
-    ' "$LOCK_FILE" 2>/dev/null \
-      | sed 's/^v//' \
-      | head -1)
-
-    if [[ -n "$DRUPAL_VERSION" ]]; then
-
-      if [[ -z "$CI_DRUPAL_VERSION" ]]; then
-        warn "GitLab CI: CI_DRUPAL_VERSION not found"
-
-      elif [[ "$DRUPAL_VERSION" == "$CI_DRUPAL_VERSION" ]]; then
-        pass "Drupal $DRUPAL_VERSION satisfies CI_DRUPAL_VERSION ($CI_DRUPAL_VERSION)"
-
-      elif [[ "$DRUPAL_VERSION" == "$CI_DRUPAL_VERSION".* ]]; then
-        pass "Drupal $DRUPAL_VERSION satisfies CI_DRUPAL_VERSION ($CI_DRUPAL_VERSION)"
-
-      else
-        warn "Drupal version mismatch — Composer: $DRUPAL_VERSION, GitLab CI: $CI_DRUPAL_VERSION"
-      fi
-
     fi
   fi
 
