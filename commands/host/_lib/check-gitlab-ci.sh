@@ -11,12 +11,6 @@ else
   # Extract CI variables
   # ---------------------------------------------------------------------------
 
-  CI_PHP_VERSION=$(grep -E '^[[:space:]]*PHP_VERSION:' "$GITLAB_CI" \
-    | head -1 \
-    | sed 's/.*PHP_VERSION:[[:space:]]*//' \
-    | tr -d '"' \
-    | xargs)
-
   CI_WEB_ROOT=$(grep -E '^[[:space:]]*WEB_ROOT:' "$GITLAB_CI" \
     | head -1 \
     | sed 's/.*WEB_ROOT:[[:space:]]*//' \
@@ -28,26 +22,6 @@ else
     | sed 's/.*HOSTING_PROVIDER:[[:space:]]*//' \
     | tr -d '"' \
     | xargs)
-
-  # ---------------------------------------------------------------------------
-  # PHP_VERSION ↔ DDEV php_version
-  # ---------------------------------------------------------------------------
-
-  DDEV_PHP=$(strip_yaml "$DDEV_CONFIG" \
-    | grep -E '^php_version:' \
-    | sed 's/php_version:[[:space:]]*//' \
-    | tr -d '"' \
-    | xargs)
-
-  if [[ -z "$CI_PHP_VERSION" ]]; then
-    warn "GitLab CI: PHP_VERSION not found"
-  elif [[ -n "$DDEV_PHP" ]]; then
-    if [[ "$CI_PHP_VERSION" == "$DDEV_PHP" ]]; then
-      pass "PHP $CI_PHP_VERSION matches between DDEV and GitLab CI"
-    else
-      warn "PHP version mismatch — DDEV: $DDEV_PHP, GitLab CI: $CI_PHP_VERSION"
-    fi
-  fi
 
   # ---------------------------------------------------------------------------
   # WEB_ROOT ↔ DDEV docroot
