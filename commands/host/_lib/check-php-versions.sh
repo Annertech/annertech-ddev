@@ -1,8 +1,6 @@
 #ddev-generated
 #annertech-ddev
 
-title "PHP versions"
-
 if [[ ! -f "$DDEV_CONFIG" ]]; then
   warn "PHP version checks: .ddev/config.yaml not found"
   return
@@ -44,6 +42,10 @@ if [[ -n "$CI_FILE" && -f "$CI_FILE" ]]; then
       pass "PHP $DDEV_PHP matches between DDEV and GitLab CI"
     else
       warn "PHP version mismatch — DDEV: $DDEV_PHP, GitLab CI: $CI_PHP"
+    fi
+
+    if [[ "$(printf '%s\n' "$PHP_MIN" "$CI_PHP" | sort -V | head -1)" != "$PHP_MIN" ]]; then
+      warn "PHP $CI_PHP in .gitlab-ci.yml is below minimum supported version ($PHP_MIN)"
     fi
   else
     warn "GitLab CI: PHP_VERSION not found"
