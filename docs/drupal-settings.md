@@ -14,6 +14,7 @@ Both files share most of their baseline overrides:
 - Defaults `file_private_path` to `../private` if not already set.
 - Disables Shield, TFA, IP restriction (`restrict_ip`), OpenTelemetry (`opentelemetry.settings.disable`), and clears the Fastly API key/site ID — security/CDN/observability modules that shouldn't be active locally.
 - Sets `rebuild_access = TRUE` and `skip_permissions_hardening = TRUE`.
+- Sets the reCaptcha v2 module to Google's public test keys (`recaptcha.settings.site_key` / `secret_key`) so automated tests can pass reCAPTCHA challenges. Real keys are overridden locally in both modes.
 - Excludes `devel`, `devel_a11y`, `devel_php`, `stage_file_proxy`, `twig_vardumper`, `upgrade_status`, and `drush_endpoint` from configuration sync (`config_exclude_modules`), so these dev-only modules never leak into exported config.
 - Includes an optional `settings.project.php` (in the same directory) if present, for project-specific overrides.
 - **Behat test detection**: both files end with an `if (file_exists(DRUPAL_ROOT . '/.behat_testing'))` block. This flag file is created by the `behat` web command for the duration of a test run (and removed on exit via a trap) because environment variables aren't shared between the CLI process and PHP-FPM. When present, both modes:
