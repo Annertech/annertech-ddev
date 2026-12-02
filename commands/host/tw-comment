@@ -94,34 +94,18 @@ if [[ -z "$COMMENT" ]]; then
   fi
 fi
 
-# Check if comment contains special characters that need escaping
-# Backticks, quotes, backslashes, dollar signs need jq for safe JSON encoding
-if [[ "$COMMENT" =~ [\`\"\\$] ]]; then
-  # Special characters detected - use jq for proper escaping
-  if ! command -v jq &> /dev/null; then
-    echo "Error: Your comment contains special characters (\`, \", \\, \$) that require jq for safe encoding."
-    echo "Please install jq: https://jqlang.github.io/jq/download/"
-    exit 1
-  fi
+# Build the JSON with jq so quotes, backslashes and newlines are escaped
+if ! command -v jq &> /dev/null; then
+  echo "Error: jq is required. Please install jq: https://jqlang.github.io/jq/download/"
+  exit 1
+fi
 
-  DATA=$(jq -n --arg body "$COMMENT" '{
-    comment: {
-      body: $body,
-      "content-type": "TEXT"
-    }
-  }')
-else
-  # No special characters - use simple heredoc
-  DATA=$(cat <<EOF
-{
-  "comment": {
-    "body": "$COMMENT",
+DATA=$(jq -n --arg body "$COMMENT" '{
+  comment: {
+    body: $body,
     "content-type": "TEXT"
   }
-}
-EOF
-)
-fi
+}')
 
 if ! [[ "$TASK_ID" =~ ^[0-9]+$ ]]; then
   echo "Error: Task ID must be numeric"

@@ -189,21 +189,24 @@ MINS=$((TOTAL_MINUTES % 60))
 DATE=$(date +%Y%m%d)
 TIME=$(date +%H:%M)
 
-# Construct JSON payload
+# Construct JSON payload with jq so quotes, backslashes and newlines are escaped
 # Teamwork API V1 expects 'time-entry' wrapper
-DATA=$(cat <<EOF
-{
-  "time-entry": {
-    "description": "$COMMENT",
-    "date": "$DATE",
-    "time": "$TIME",
-    "hours": "$HOURS",
-    "minutes": "$MINS",
-    "isbillable": "$BILLABLE"
-  }
-}
-EOF
-)
+if ! command -v jq &> /dev/null; then
+  echo "Error: jq is required. Please install jq: https://jqlang.github.io/jq/download/"
+  exit 1
+fi
+
+DATA=$(jq -n \
+  --arg description "$COMMENT" \
+  --arg date "$DATE" \
+  --arg time "$TIME" \
+  --arg hours "$HOURS" \
+  --arg minutes "$MINS" \
+  --arg isbillable "$BILLABLE" \
+  '{ "time-entry": {
+      description: $description, date: $date, time: $time,
+      hours: $hours, minutes: $minutes, isbillable: $isbillable
+  } }')
 
 if ! [[ "$TASK_ID" =~ ^[0-9]+$ ]]; then
   echo "Error: Task ID must be numeric"
