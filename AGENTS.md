@@ -38,7 +38,7 @@ scripts/
 ├── prompts/               # Reusable LLM prompts shipped to projects
 ├── provider-samples/      # DDEV hosting provider configs
 ├── renovate/              # Renovate presets shipped to projects (templates, not runnable here)
-├── templates/claude/      # AGENTS.md and guards shipped to projects
+├── templates/claude/      # AGENTS.md, guards and skills/ shipped to projects
 ├── templates/gitlab/      # MR templates
 └── varnish/               # Varnish VCL configs
 docs/                      # Add-on documentation
