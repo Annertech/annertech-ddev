@@ -1,0 +1,503 @@
+#!/usr/bin/env bash
+#ddev-generated
+#annertech-ddev
+
+## Description: Scan GitLab projects for composer packages and open Teamwork update cards
+## Usage: package-checker-and-card-maker [--dry-run] [--auto-assign] [--verbose] [--tags "A,B"] <vendor/package[:max-insecure-version]> [more...]
+## Aliases: paccma, paccman
+## Example: "ddev paccma drupal/diff drupal/externalauth" \n"ddev paccma --dry-run drupal/diff:1.10" \n"ddev paccma --auto-assign drupal/diff" \n"ddev paccma --verbose drupal/diff" \n"ddev paccma --tags 'Security,Maintenance' drupal/diff" \n"ddev paccma 'drupal/core:>=11.4.0 <11.4.7'"
+
+set -euo pipefail
+
+# ==============================================================================
+# package-checker-and-card-maker (aliases: paccma, paccman)
+# ------------------------------------------------------------------------------
+# One-step version of: `ddev package-checker ...` followed by manually creating
+# Teamwork cards. Scans every project under a GitLab group (default: clients)
+# for the given composer packages, then for each matching repo reads its
+# .ddev/.env.anner from GitLab to find TEAMWORK_PROJECT_ID and creates a card
+# ("Update Dependencies") on that board. Repos without the variable are listed
+# so you can handle them manually.
+#
+#   ddev paccma drupal/diff drupal/externalauth
+#   ddev paccma --dry-run drupal/diff:1.10    # show what would happen
+#   ddev paccma --auto-assign drupal/diff     # assign created cards to Deputy, Guardian, DM
+#   ddev paccma --verbose drupal/diff         # debug: log every project and API response
+#   ddev paccma --tags 'Security,Maintenance' drupal/diff   # tag created cards
+#
+# --tags takes Teamwork tag names (comma-separated, case-insensitive). They are
+# looked up once in /tags.json; a name that doesn't exist there is reported and
+# skipped, the cards are still created with the tags that were found.
+#
+# The run ends with a summary: cards created (alphabetical), projects that
+# could not get a card (missing TEAMWORK_PROJECT_ID or a Teamwork API error,
+# with the API response when --verbose is set) and projects not affected.
+#
+# With a :version suffix only installs <= that version match (same semantics as
+# package-checker); without it every project using the package matches. The
+# suffix can also be a full drupal.org "Affected versions" constraint, which is
+# what drupal-sa-card-maker passes, e.g.
+#   ddev paccma 'drupal/core:>=10.5.0 <10.6.17 || >=11.4.0 <11.4.7'
+#
+# Each card checklist item shows the installed version and the fixed one, taken
+# from the constraint's "<X" bound, e.g. "drupal/core (11.4.2 -> 11.4.7)".
+# Without such a bound the target reads "latest".
+#
+# When a repo's .ddev/.env.anner sets RENOVATE_DASHBOARD_ID, the card description
+# also links to that project's Renovate dashboard issue on GitLab, e.g.
+#   https://gitlab.example.com/clients/test-client/test-project/-/work_items/4
+#
+# --auto-assign reads TEAMWORK_DEPUTY_ID, TEAMWORK_GUARDIAN_ID and
+# TEAMWORK_DM_ID from each repo's own .ddev/.env.anner (same file the
+# TEAMWORK_PROJECT_ID lookup uses) and assigns the created card to whichever
+# of those are set.
+#
+# Env (GitLab side, same as package-checker):
+#   GITLAB_GROUP   group path to scan (default: clients)
+#   GITLAB_HOST    (glab mode) force a glab host instead of auto-detect
+#   GITLAB_URL     (curl mode) GitLab base URL, required
+#   GITLAB_TOKEN   (curl mode) token with read_api scope, required
+#   PACKAGE_CHECKER_BACKEND  force "glab" or "curl"
+#   DEBUG          if set, same as --verbose
+# Env (Teamwork side, same as tw-new):
+#   TEAMWORK_API_KEY, TEAMWORK_DOMAIN
+# Deps: jq, plus either glab OR curl
+# ==============================================================================
+
+RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; NC='\033[0m'
+echo_red()    { echo -e "${RED}$1${NC}" >&2; }
+echo_green()  { echo -e "${GREEN}$1${NC}"; }
+echo_yellow() { echo -e "${YELLOW}$1${NC}"; }
+# Debug output, only with --verbose (or DEBUG set). Goes to stderr.
+vlog() { if $VERBOSE; then echo "  [verbose] $*" >&2; fi; }
+
+LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/_lib"
+. "$LIB_DIR/tw-curl.sh"
+
+# --- args ---------------------------------------------------------------------
+DRY_RUN=false
+AUTO_ASSIGN=false
+VERBOSE=false
+[ -n "${DEBUG:-}" ] && VERBOSE=true
+TAGS=""
+PKGS=(); MAXES=()
+while [ $# -gt 0 ]; do
+  arg="$1"; shift
+  case "$arg" in
+    --dry-run) DRY_RUN=true ;;
+    --auto-assign) AUTO_ASSIGN=true ;;
+    -v|--verbose) VERBOSE=true ;;
+    --tags=*) TAGS="${arg#--tags=}" ;;
+    --tags) [ $# -gt 0 ] || { echo "--tags needs a value" >&2; exit 1; }; TAGS="$1"; shift ;;
+    *:*) PKGS+=("${arg%%:*}"); MAXES+=("${arg#*:}") ;;
+    *)   PKGS+=("$arg"); MAXES+=("") ;;
+  esac
+done
+[ "${#PKGS[@]}" -ge 1 ] || { echo "usage: ddev package-checker-and-card-maker [--dry-run] [--auto-assign] [--verbose] [--tags \"A,B\"] <vendor/package[:version]> [more...]" >&2; exit 1; }
+
+TW_API_KEY="${TEAMWORK_API_KEY:-}"
+DOMAIN="${TEAMWORK_DOMAIN:-}"
+if ! $DRY_RUN && [[ -z "$TW_API_KEY" || -z "$DOMAIN" ]]; then
+    echo_red "Error: TEAMWORK_API_KEY and TEAMWORK_DOMAIN environment variables must be set"
+    exit 1
+fi
+
+CARD_TITLE="Update Dependencies"
+
+# --- tags: resolve names to Teamwork tag ids once, up front --------------------
+TAG_IDS_JSON="[]"   # sent as "tag-ids" on every created card
+TAG_NAMES=""        # names actually applied, for output
+TAG_PROBLEM=""      # set when some/all tags can't be applied
+if [ -n "$TAGS" ]; then
+  if [[ -z "$TW_API_KEY" || -z "$DOMAIN" ]]; then
+    # Only reachable in --dry-run: show the requested names unresolved.
+    TAG_NAMES="$TAGS (not checked, no Teamwork credentials)"
+  else
+    tags_response=$(tw_curl -s "https://${DOMAIN}/tags.json" || true)
+    vlog "tags.json response: ${tags_response:-<empty>}"
+    if ! jq -e '.tags' >/dev/null 2>&1 <<<"$tags_response"; then
+      TAG_PROBLEM="could not fetch Teamwork tags, cards made without tags"
+    else
+      # Exact name match, ignoring case and surrounding spaces.
+      resolved=$(jq -c --arg want "$TAGS" '
+          ($want | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0))) as $names
+          | [.tags[] | {id: (.id | tonumber), name}] as $all
+          | {found: [$names[] as $n | $all[] | select((.name | ascii_downcase) == ($n | ascii_downcase))],
+             missing: [$names[] | select(. as $n | $all | map(.name | ascii_downcase) | index($n | ascii_downcase) | not)]}
+        ' <<<"$tags_response")
+      TAG_IDS_JSON=$(jq -c '.found | map(.id) | unique' <<<"$resolved")
+      TAG_NAMES=$(jq -r '.found | map(.name) | join(", ")' <<<"$resolved")
+      missing=$(jq -r '.missing | join(", ")' <<<"$resolved")
+      [ -n "$missing" ] && TAG_PROBLEM="tag(s) not found in Teamwork, not applied: $missing"
+    fi
+  fi
+  [ -n "$TAG_PROBLEM" ] && echo_red "Warning: $TAG_PROBLEM"
+  vlog "tags: requested '$TAGS', applying ${TAG_NAMES:-<none>} (ids $TAG_IDS_JSON)"
+fi
+
+GROUP="${GITLAB_GROUP:-clients}"
+MANIFEST="composer-manifest.yaml"
+ENV_ANNER=".ddev/.env.anner"
+GID="${GROUP//\//%2F}"   # url-encode any subgroup slashes
+
+# --- pick GitLab backend (same behaviour as package-checker) ------------------
+BACKEND="${PACKAGE_CHECKER_BACKEND:-}"
+if [ -z "$BACKEND" ]; then
+  if command -v glab >/dev/null 2>&1; then BACKEND=glab; else BACKEND=curl; fi
+fi
+
+if [ "$BACKEND" = "glab" ]; then
+  command -v glab >/dev/null 2>&1 || { echo "ERROR: glab not installed." >&2; exit 1; }
+  api=(glab api)
+  [ -n "${GITLAB_HOST:-}" ] && api+=(--hostname "$GITLAB_HOST")
+
+  list_projects() {
+    "${api[@]}" --paginate \
+      "groups/$GID/projects?include_subgroups=true&archived=false&per_page=100" \
+      | jq -rs '.[][] | select(.archived != true) | "\(.id)\t\(.path_with_namespace)\t\(.default_branch // "main")\t\(.web_url // "")\t\(.name)"'
+  }
+  get_file() { # <id> <branch> <url-encoded path>
+    "${api[@]}" "projects/$1/repository/files/$3/raw?ref=$2" 2>/dev/null
+  }
+  preflight() {
+    # glab defaults to gitlab.com when the host can't be inferred from the git
+    # remote, silently returning 0 projects. Treat empty as a config error.
+    local n
+    n=$(list_projects 2>/dev/null | grep -c . || true)
+    if [ "${n:-0}" -eq 0 ]; then
+      echo "ERROR: glab returned 0 projects for group '$GROUP'." >&2
+      echo "  Run from a project on the right GitLab, 'glab auth login'," >&2
+      echo "  or set GITLAB_HOST to your GitLab host." >&2
+      exit 1
+    fi
+  }
+else
+  : "${GITLAB_URL:?curl backend needs GITLAB_URL (your GitLab base URL)}"
+  : "${GITLAB_TOKEN:?curl backend needs GITLAB_TOKEN (read_api scope)}"
+  hdr=(--header "PRIVATE-TOKEN: $GITLAB_TOKEN")
+
+  list_projects() {
+    local page=1 resp
+    while :; do
+      resp=$(curl -sf "${hdr[@]}" \
+        "$GITLAB_URL/api/v4/groups/$GID/projects?include_subgroups=true&archived=false&per_page=100&page=$page")
+      [ "$(jq length <<<"$resp")" -eq 0 ] && break
+      jq -r '.[] | select(.archived != true) | "\(.id)\t\(.path_with_namespace)\t\(.default_branch // "main")\t\(.web_url // "")\t\(.name)"' <<<"$resp"
+      page=$((page+1))
+    done
+  }
+  get_file() { # <id> <branch> <url-encoded path>
+    curl -sf "${hdr[@]}" "$GITLAB_URL/api/v4/projects/$1/repository/files/$3/raw?ref=$2"
+  }
+  preflight() {
+    local probe
+    probe=$(curl -s -o /dev/null -w '%{http_code}' "${hdr[@]}" "$GITLAB_URL/api/v4/groups/$GID")
+    case "$probe" in
+      200) ;;
+      401) echo "ERROR: 401 unauthorized - bad/expired GITLAB_TOKEN." >&2; exit 1 ;;
+      404) echo "ERROR: 404 - group '$GROUP' not found or token lacks access." >&2; exit 1 ;;
+      *)   echo "ERROR: GitLab returned HTTP $probe for group '$GROUP'." >&2; exit 1 ;;
+    esac
+  }
+fi
+
+# Normalise a version for comparison: drop a leading "v" and any Drupal-style
+# "8.x-" branch prefix, so 8.x-1.4 and 1.4 compare the same.
+norm_ver() { local v="${1#v}"; echo "${v#*.x-}"; }
+
+# echoes -1, 0 or 1 for a<b, a=b, a>b (sort -V ordering)
+ver_cmp() { # <a> <b>
+  local a b
+  a=$(norm_ver "$1"); b=$(norm_ver "$2")
+  if [ "$a" = "$b" ]; then echo 0
+  elif [ "$(printf '%s\n%s\n' "$a" "$b" | sort -V | head -1)" = "$a" ]; then echo -1
+  else echo 1
+  fi
+}
+
+# Does <version> satisfy one comparator (">=10.5.0", "<11.4.7", ...)?
+# A bare version means "<= that version", the original max-insecure-version.
+ver_matches() { # <version> <comparator>
+  local op num cmp
+  case "$1" in "") return 1 ;; esac
+  case "$2" in
+    ">="*) op=">="; num="${2#>=}" ;;
+    "<="*) op="<="; num="${2#<=}" ;;
+    ">"*)  op=">";  num="${2#>}"  ;;
+    "<"*)  op="<";  num="${2#<}"  ;;
+    "="*)  op="=";  num="${2#=}"  ;;
+    *)     op="<="; num="$2"      ;;
+  esac
+  cmp=$(ver_cmp "$1" "$num")
+  case "$op" in
+    ">=") [ "$cmp" != "-1" ] ;;
+    "<=") [ "$cmp" != "1" ] ;;
+    ">")  [ "$cmp" = "1" ] ;;
+    "<")  [ "$cmp" = "-1" ] ;;
+    "=")  [ "$cmp" = "0" ] ;;
+  esac
+}
+
+# Is <version> covered by <spec>? A spec is one or more groups of
+# space-separated comparators joined by "||", i.e. exactly the syntax of the
+# "Affected versions" field on a drupal.org security advisory:
+#   >=10.5.0 <10.6.17 || >=11.0.0 <11.3.17 || >=11.4.0 <11.4.7
+# A plain version (1.10) still means "anything up to and including 1.10".
+# Advisories sometimes put a space after the operator (">= 10.3.0"), which
+# would split one comparator in two, so norm_spec glues them back together.
+norm_spec() { # <spec>, prints one group per line
+  local s
+  s=$(sed -E 's/(>=|<=|>|<|=)[[:space:]]+/\1/g' <<<"$1")
+  echo "${s//||/$'\n'}"
+}
+
+is_insecure() { # <version> <spec>
+  local spec group c ok
+  spec=$(norm_spec "$2")
+  while IFS= read -r group; do
+    [ -z "${group// /}" ] && continue
+    ok=true
+    for c in $group; do
+      ver_matches "$1" "$c" || { ok=false; break; }
+    done
+    $ok && return 0
+  done <<<"$spec"
+  return 1
+}
+
+# Version that fixes <version> under <spec>: the highest "<X" upper bound of
+# every group <version> falls in. Empty when the spec has no such bound (no
+# spec, a bare max-insecure-version, or a "<=" bound).
+fixed_ver() { # <version> <spec>
+  local spec group c best=""
+  spec=$(norm_spec "$2")
+  while IFS= read -r group; do
+    [ -z "${group// /}" ] && continue
+    is_insecure "$1" "$group" || continue
+    for c in $group; do
+      case "$c" in
+        "<="*) ;;
+        "<"*) { [ -z "$best" ] || [ "$(ver_cmp "${c#<}" "$best")" = 1 ]; } && best="${c#<}" ;;
+      esac
+    done
+  done <<<"$spec"
+  echo "$best"
+}
+
+# Create the Teamwork card on a project's board. Uses the "Cards" tasklist
+# (case-insensitive) or falls back to the first one, like tw-batch-card-maker.
+# Prints the task URL on success. On failure prints a one-line reason, then
+# the raw API response (if any) on the following lines.
+create_card() { # <teamwork-project-id> <description> [comma-separated assignee ids]
+  local tw_id="$1" desc="$2" assignees="${3:-}" tl_response tl_status tasklist_id data response http_code body
+
+  tl_response=$(tw_curl -s "https://${DOMAIN}/projects/${tw_id}/tasklists.json")
+  [ -n "$tl_response" ] || { echo "failed to fetch tasklists"; return 1; }
+
+  tl_status=$(jq -r '.STATUS' <<<"$tl_response")
+  [ "$tl_status" = "OK" ] || {
+    jq -r '.MESSAGE // "API error"' <<<"$tl_response" 2>/dev/null || echo "API error"
+    echo "$tl_response"
+    return 1
+  }
+
+  tasklist_id=$(jq -r '
+      (.tasklists // []) |
+      (map(select(.name | ascii_downcase | contains("cards"))) | first // .[0]) |
+      .id // empty' <<<"$tl_response")
+  [ -n "$tasklist_id" ] || { echo "no tasklist found"; echo "$tl_response"; return 1; }
+
+  data=$(jq -n --arg name "$CARD_TITLE" --arg desc "$desc" --arg assignees "$assignees" \
+      --argjson tags "$TAG_IDS_JSON" \
+      '{"todo-item": ({"content": $name, "description": $desc}
+          + (if $assignees != "" then {"responsible-party-id": $assignees} else {} end)
+          + (if ($tags | length) > 0 then {"tag-ids": $tags} else {} end))}')
+
+  response=$(tw_curl -s -w "\n%{http_code}" -X POST \
+      -H "Content-Type: application/json" \
+      -d "$data" \
+      "https://${DOMAIN}/tasklists/${tasklist_id}/tasks.json")
+
+  http_code=$(tail -n1 <<<"$response")
+  body=$(head -n-1 <<<"$response")
+
+  if [ "$http_code" -eq 201 ] || [ "$http_code" -eq 200 ]; then
+    echo "https://${DOMAIN}/tasks/$(jq -r '.id' <<<"$body")"
+  else
+    echo "HTTP $http_code"
+    echo "$body"
+    return 1
+  fi
+}
+
+echo "Scanning group '$GROUP' (backend: $BACKEND) ..." >&2
+preflight
+
+scanned=0
+made=0; manual=0; failed=0
+matched_repos=0
+made_urls=()   # "repo<TAB>task-url" for the summary
+problems=()    # "repo<TAB>reason<TAB>api-response" for projects without a card
+unaffected=()  # "repo<TAB>note" for projects that don't need a card
+
+echo "------------------------------------------------"
+while IFS=$'\t' read -r id name branch web_url title; do
+  name="${name#"$GROUP"/}"   # drop the group prefix for display
+  scanned=$((scanned+1))
+  vlog "scanning: $name ($branch)"
+
+  if ! raw=$(get_file "$id" "$branch" "$MANIFEST"); then
+    vlog "$name: no $MANIFEST on $branch, skipped"
+    unaffected+=("$name"$'\t'"no $MANIFEST, not checked")
+    continue
+  fi
+
+  # collect the queried packages this repo actually uses, plus a
+  # "pkg (from -> to)" label for the card checklist
+  repo_pkgs=()
+  repo_items=()
+  for i in "${!PKGS[@]}"; do
+    pkg="${PKGS[$i]}"; max="${MAXES[$i]}"
+    line=$(grep -E "^[[:space:]]+${pkg//\//\\/}:[[:space:]]" <<<"$raw" || true)
+    [ -z "$line" ] && continue
+    ver=$(head -1 <<<"$line" | sed -E 's/.*:[[:space:]]*//; s/[[:space:]]*$//')
+    vlog "$name: $pkg $ver${max:+ (affected: $max)}"
+    if [ -z "$max" ] || is_insecure "$ver" "$max"; then
+      repo_pkgs+=("$pkg")
+      to=""
+      [ -n "$max" ] && to=$(fixed_ver "$ver" "$max")
+      repo_items+=("$pkg ($ver -> ${to:-latest})")
+    fi
+  done
+  if [ "${#repo_pkgs[@]}" -eq 0 ]; then
+    unaffected+=("$name"$'\t'"")
+    continue
+  fi
+  matched_repos=$((matched_repos+1))
+
+  pkg_list=$(IFS=', '; echo "${repo_pkgs[*]}")
+
+  # look up the Teamwork board id (and, for --auto-assign, the key people
+  # ids) from the repo's own .ddev/.env.anner
+  tw_id=""
+  assignees=""
+  renovate_id=""
+  if env_raw=$(get_file "$id" "$branch" "${ENV_ANNER//\//%2F}"); then
+    tw_id=$(grep -E '^TEAMWORK_PROJECT_ID=' <<<"$env_raw" | head -1 | cut -d= -f2 | tr -d '"' | tr -d "'" || true)
+    vlog "$name: $ENV_ANNER found"
+    renovate_id=$(grep -E '^RENOVATE_DASHBOARD_ID=' <<<"$env_raw" | head -1 | cut -d= -f2 | tr -d '"' | tr -d "'" || true)
+    if $AUTO_ASSIGN; then
+      deputy_id=$(grep -E '^TEAMWORK_DEPUTY_ID=' <<<"$env_raw" | head -1 | cut -d= -f2 | tr -d '"' | tr -d "'" || true)
+      guardian_id=$(grep -E '^TEAMWORK_GUARDIAN_ID=' <<<"$env_raw" | head -1 | cut -d= -f2 | tr -d '"' | tr -d "'" || true)
+      dm_id=$(grep -E '^TEAMWORK_DM_ID=' <<<"$env_raw" | head -1 | cut -d= -f2 | tr -d '"' | tr -d "'" || true)
+      ids=()
+      [ -n "$deputy_id" ] && ids+=("$deputy_id")
+      [ -n "$guardian_id" ] && ids+=("$guardian_id")
+      [ -n "$dm_id" ] && ids+=("$dm_id")
+      assignees=$(IFS=,; echo "${ids[*]}")
+    fi
+  else
+    vlog "$name: no $ENV_ANNER on $branch"
+  fi
+  vlog "$name: TEAMWORK_PROJECT_ID=${tw_id:-<unset>} assignees=${assignees:-<none>}"
+
+  if [ -z "$tw_id" ]; then
+    echo -e "${YELLOW}$name${NC} ($pkg_list): could not make card automatically"
+    problems+=("$name"$'\t'"no TEAMWORK_PROJECT_ID in $ENV_ANNER"$'\t'"")
+    manual=$((manual+1))
+    continue
+  fi
+
+  # Heading names the GitLab project; affected packages become a checklist so
+  # each one can be ticked off as it's updated.
+  checklist=$(printf -- '- [ ] %s\n' "${repo_items[@]}")
+  card_desc="## $title"$'\n\n'"Please update:"$'\n\n'"${checklist%$'\n'}"
+
+  # Repos onboarded to Renovate get a link to their dashboard issue
+  renovate_url=""
+  if [ -n "$renovate_id" ] && [ -n "$web_url" ]; then
+    renovate_url="${web_url%/}/-/work_items/${renovate_id}"
+    card_desc="$card_desc"$'\n\n'"**Renovate dashboard:** $renovate_url"
+  fi
+
+  if $DRY_RUN; then
+    if [ -n "$assignees" ]; then
+      echo -e "${GREEN}$name${NC} ($pkg_list): would make card on Teamwork project $tw_id, assigned to $assignees"
+    else
+      echo -e "${GREEN}$name${NC} ($pkg_list): would make card on Teamwork project $tw_id"
+    fi
+    # Show the card exactly as it would be created, indented under the repo.
+    echo "    title: $CARD_TITLE"
+    [ -n "$TAG_NAMES" ] && echo "    tags: $TAG_NAMES"
+    echo "    description:"
+    sed 's/^/      /' <<<"$card_desc"
+    made_urls+=("$name"$'\t'"Teamwork project $tw_id")
+    made=$((made+1))
+    continue
+  fi
+
+  if result=$(create_card "$tw_id" "$card_desc" "$assignees"); then
+    echo -e "${GREEN}$name${NC} ($pkg_list): card made - $result"
+    made_urls+=("$name"$'\t'"$result")
+    made=$((made+1))
+  else
+    reason="${result%%$'\n'*}"
+    api_body=""
+    [[ "$result" == *$'\n'* ]] && api_body="${result#*$'\n'}"
+    echo -e "${RED}$name${NC} ($pkg_list): card creation failed ($reason)"
+    vlog "$name: API response: ${api_body:-<empty>}"
+    # Flatten so the response fits one summary field.
+    problems+=("$name"$'\t'"card creation failed ($reason)"$'\t'"$(tr '\t\n' '  ' <<<"$api_body" | sed 's/ *$//')")
+    failed=$((failed+1))
+  fi
+done < <(list_projects | awk -F'\t' '!seen[$1]++')
+
+echo "------------------------------------------------"
+echo "Scanned $scanned project(s); $matched_repos matched: ${PKGS[*]}." >&2
+
+# Print the entries of a summary array sorted by project name (case-insensitive).
+sorted() { printf '%s\n' "$@" | sort -f -t $'\t' -k1,1; }
+
+if $DRY_RUN; then
+  echo_yellow "Dry run - no cards were created."
+  [ "$made" -gt 0 ] && echo_green "$made card(s) would be made."
+  if [ "${#made_urls[@]}" -gt 0 ]; then
+    echo_green "=== Cards That Would Be Created ==="
+    while IFS=$'\t' read -r repo where; do
+      echo "$repo, $where"
+    done < <(sorted "${made_urls[@]}")
+  fi
+else
+  [ "$made" -gt 0 ] && echo_green "$made card(s) made."
+  if [ "${#made_urls[@]}" -gt 0 ]; then
+    echo_green "=== Cards Created ==="
+    while IFS=$'\t' read -r repo url; do
+      echo "$repo, $url"
+    done < <(sorted "${made_urls[@]}")
+  fi
+fi
+
+if [ "${#problems[@]}" -gt 0 ]; then
+  echo_red "=== No Card Created (${#problems[@]}) ==="
+  while IFS=$'\t' read -r repo reason api_body; do
+    echo "$repo, $reason" >&2
+    if $VERBOSE && [ -n "$api_body" ]; then
+      echo "    API response: $api_body" >&2
+    fi
+  done < <(sorted "${problems[@]}")
+  if ! $VERBOSE && [ "$failed" -gt 0 ]; then
+    echo "Re-run with --verbose to see the API responses." >&2
+  fi
+fi
+
+if [ "${#unaffected[@]}" -gt 0 ]; then
+  echo_yellow "=== Not Affected (${#unaffected[@]}) ==="
+  while IFS=$'\t' read -r repo note; do
+    echo "$repo${note:+ ($note)}"
+  done < <(sorted "${unaffected[@]}")
+fi
+
+[ -n "$TAG_PROBLEM" ] && echo_red "Tags: $TAG_PROBLEM."
+[ "$manual" -gt 0 ] && echo_yellow "$manual project(s) need a manual card (no TEAMWORK_PROJECT_ID in $ENV_ANNER)."
+[ "$failed" -gt 0 ] && { echo_red "$failed card(s) failed to create."; exit 1; }
+exit 0

@@ -9,8 +9,12 @@
  * that you leave this file alone.
  */
 
+// Enable drush_endpoint
+$settings['drush_endpoint_enabled'] = TRUE;
+$settings['drush_endpoint_allow_uli'] = TRUE;
+
 // Simplei settings for local environments. Needs to be overwritten on PSH/Acquia config.
-$settings['simple_environment_indicator'] = 'darkgreen LOCAL';
+$settings['simple_environment_indicator'] = '#4A0080 LOCAL PERFORMANCE MODE';
 
 // Stage File Proxy settings.
 $config['stage_file_proxy.settings']['origin'] = getenv('STAGE_FILE_PROXY_URL');
@@ -21,6 +25,13 @@ $config['search_api.server.solr']['backend_config']['connector_config']['host'] 
 $config['search_api.server.solr']['backend_config']['connector_config']['port'] = '8983';
 $config['search_api.server.solr']['backend_config']['connector_config']['path'] = '/';
 $config['search_api.server.solr']['backend_config']['connector_config']['core'] = 'dev';
+
+// Override SMTP configuration for DDEV.
+$config['smtp.settings']['smtp_host'] = 'localhost';
+$config['smtp.settings']['smtp_port'] = '1025';
+$config['smtp.settings']['smtp_protocol'] = 'standard';
+$config['smtp.settings']['smtp_username'] = '';
+$config['smtp.settings']['smtp_password'] = '';
 
 // Set $settings['file_private_path'] if not set in settings.php.
 if (empty($settings['file_private_path'])) {
@@ -38,8 +49,14 @@ $config['shield.settings']['shield_enable'] = FALSE;
 // Disable TFA locally.
 $config['tfa.settings']['enabled'] = FALSE;
 
+// Disable OpenTelemetry locally.
+$config['opentelemetry.settings']['disable'] = true;
+
 // Disable any IP restrictions.
 $config['restrict_ip.settings']['enable'] = FALSE;
+// restrict_route_by_ip locks specific routes to server IPs; that's only
+// meaningful on real infra, so switch it off for local development.
+$config['restrict_route_by_ip.settings']['enable'] = FALSE;
 
 // Disable Fastly on non-production environments.
 $config['fastly.settings']['api_key'] = '';
@@ -103,9 +120,11 @@ $settings['skip_permissions_hardening'] = TRUE;
 $settings['config_exclude_modules'] = [
   'devel',
   'devel_a11y',
+  'devel_php',
   'stage_file_proxy',
   'twig_vardumper',
   'upgrade_status',
+  'drush_endpoint',
 ];
 
 /**
@@ -114,4 +133,22 @@ $settings['config_exclude_modules'] = [
 $project_settings = __DIR__ . "/settings.project.php";
 if (file_exists($project_settings)) {
     include $project_settings;
+}
+
+// Prepare the environment for tests. The flag file is created by the
+// ddev behat command and removed on exit, since env vars are not shared
+// between the CLI process and PHP-FPM.
+if (file_exists(DRUPAL_ROOT . '/.behat_testing')) {
+  // Disable captcha during Behat test runs.
+  $config['captcha.captcha_point.user_login_form']['status'] = FALSE;
+  // Disable Antibot protection during tests.
+  $config['antibot.settings']['form_ids'] = NULL;
+  // Webform has its own Antibot switch, separate from the form_ids list above.
+  $config['webform.settings']['third_party_settings']['antibot']['antibot'] = FALSE;
+  // Enable aggregation
+  $config['system.performance']['css']['preprocess'] = TRUE;
+  $config['system.performance']['js']['preprocess'] = TRUE;
+  // Enable advagg.
+  $config['advagg.settings']['enabled'] = TRUE;
+  // @todo: Decide on cache-bins for tests
 }

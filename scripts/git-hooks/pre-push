@@ -1,0 +1,134 @@
+#!/usr/bin/env bash
+#ddev-generated
+
+# ── Skip all checks for projects not yet live ────────────────────────────────
+ENV_FILE="$(git rev-parse --show-toplevel)/.ddev/.env.anner"
+LIVE=$(grep -E '^LIVE=' "$ENV_FILE" 2>/dev/null | cut -d'=' -f2 | tr -d '"')
+if [[ -z "$LIVE" ]]; then
+  echo "⚠️ LIVE is not set in .ddev/.env.anner, assuming live project."
+elif [[ "$LIVE" == "0" ]]; then
+  exit 0
+fi
+
+# ── Skip all checks when pushing a tag ───────────────────────────────────────
+# Check stdin refs from git
+PUSH_REFS=$(cat)
+if echo "$PUSH_REFS" | grep -q 'refs/tags/'; then
+  exit 0
+fi
+# Fallback: check parent git process was invoked with --tags (Linux)
+if tr '\0' '\n' < /proc/$PPID/cmdline 2>/dev/null | grep -qxF -- '--tags'; then
+  exit 0
+fi
+
+# ── Composer validate ────────────────────────────────────────────────────────
+ddev composer validate --no-check-all --no-check-publish 2>&1
+if [[ $? -ne 0 ]]; then
+  echo ""
+  echo "🚫 Push aborted: fix composer.json/lock issues above before pushing."
+  exit 1
+fi
+
+# ── Sanity check ─────────────────────────────────────────────────────────────
+CURRENT_BRANCH=$(git rev-parse --abbrev-ref HEAD)
+
+# Expose the push range so sanity-check can diff only the committed changes.
+# pre-push stdin format: <local_ref> <local_sha> <remote_ref> <remote_sha>
+ZERO_SHA="0000000000000000000000000000000000000000"
+PUSH_LINE=$(echo "$PUSH_REFS" | grep -v '^$' | head -1)
+if [[ -n "$PUSH_LINE" ]]; then
+  read -r _ PUSH_LOCAL_SHA _ PUSH_REMOTE_SHA <<< "$PUSH_LINE"
+  if [[ -n "$PUSH_REMOTE_SHA" && "$PUSH_REMOTE_SHA" != "$ZERO_SHA" ]]; then
+    export GIT_PUSH_RANGE_BASE="$PUSH_REMOTE_SHA"
+  else
+    for ref in "origin/HEAD" "origin/main" "origin/master"; do
+      if git rev-parse --verify --quiet "$ref" >/dev/null 2>&1; then
+        MERGE_BASE=$(git merge-base "$ref" "$PUSH_LOCAL_SHA" 2>/dev/null)
+        [[ -n "$MERGE_BASE" ]] && export GIT_PUSH_RANGE_BASE="$MERGE_BASE"
+        break
+      fi
+    done
+  fi
+  [[ -n "$PUSH_LOCAL_SHA" && "$PUSH_LOCAL_SHA" != "$ZERO_SHA" ]] && export GIT_PUSH_RANGE_TIP="$PUSH_LOCAL_SHA"
+fi
+
+SANITY_OUTPUT=$(ddev sanity-check -s 2>&1)
+SANITY_EXIT=$?
+echo "$SANITY_OUTPUT"
+if echo "$SANITY_OUTPUT" | grep -q "CRITICAL:"; then
+  echo ""
+  echo "🚫 Push blocked: critical sanity-check failure. This cannot be bypassed — fix the issues above and try again."
+  exit 1
+elif [[ $SANITY_EXIT -ne 0 ]]; then
+  echo ""
+  if [[ "$CURRENT_BRANCH" == "dev" ]]; then
+    echo "⚠️  Sanity-check failed on 'dev' branch - pushing anyway."
+  else
+    read -p "⚠️  Sanity-check failed. Continue pushing anyway? (y/N): " sanity_confirm </dev/tty
+    sanity_confirm=${sanity_confirm:-N}
+    if [[ ! "$sanity_confirm" =~ ^[Yy] ]]; then
+      echo "🚫 Push aborted: fix the issues above and try again."
+      exit 1
+    fi
+  fi
+fi
+
+# ── Backstop tests check ────────────────────────────────────────────────────
+if [[ "$LIVE" != "0" ]] && [ -f "tests/backstop/backstop.json" ] && [[ "$CURRENT_BRANCH" != "dev" ]]; then
+  BASE_DIR="tests/backstop/backstop_data/bitmaps_test"
+  TODAY=$(date +%Y%m%d)
+  MATCH=$(find "$BASE_DIR" -maxdepth 1 -type d -name "${TODAY}-*" 2>/dev/null)
+
+  if [ -z "$MATCH" ]; then
+    echo ""
+    echo "==================================================================================================="
+    echo "⚠️  No Backstop test folder found for today ($TODAY) in $BASE_DIR"
+    echo "Did you run Backstop and other tests?"
+    echo "==================================================================================================="
+    echo ""
+  fi
+fi
+
+# ── Main/master branch protection ───────────────────────────────────────────
+if [[ "$CURRENT_BRANCH" == "main" || "$CURRENT_BRANCH" == "master" ]]; then
+  echo ""
+  echo "=================================================================================================="
+  echo "⚠️  You are about to push directly to '$CURRENT_BRANCH'."
+  echo "=================================================================================================="
+  echo ""
+  read -p "Are you sure you want to push to '$CURRENT_BRANCH'? (type 'yes' to confirm): " main_confirm </dev/tty
+  if [[ "$main_confirm" != "yes" ]]; then
+    echo "🚫 Push aborted."
+    exit 1
+  fi
+
+  # Offer backup if upstream is platform/upsun
+  UPSTREAM_PROVIDER=""
+  ENV_FILE="$(git rev-parse --show-toplevel)/.ddev/.env.anner"
+  if [ -f "$ENV_FILE" ]; then
+    UPSTREAM_PROVIDER=$(grep -E '^DDEV_UPSTREAM_PROVIDER=' "$ENV_FILE" 2>/dev/null | cut -d'=' -f2 | tr -d '"')
+  fi
+
+  if [[ "$UPSTREAM_PROVIDER" == "platform" || "$UPSTREAM_PROVIDER" == "upsun" ]]; then
+    echo ""
+    read -p "Create a backup of the '$CURRENT_BRANCH' environment on ${UPSTREAM_PROVIDER}? (Y/n): " backup_confirm </dev/tty
+    backup_confirm=${backup_confirm:-Y}
+    if [[ "$backup_confirm" =~ ^[Yy] ]]; then
+      echo "⏳ Creating backup..."
+      ddev exec upsun backup -e "$CURRENT_BRANCH"
+      if [[ $? -ne 0 ]]; then
+        echo ""
+        read -p "⚠️  Backup failed. Continue pushing anyway? (y/N): " backup_fail_confirm </dev/tty
+        backup_fail_confirm=${backup_fail_confirm:-N}
+        if [[ ! "$backup_fail_confirm" =~ ^[Yy] ]]; then
+          echo "🚫 Push aborted."
+          exit 1
+        fi
+      else
+        echo "✅ Backup created."
+      fi
+    fi
+  fi
+fi
+
+exit 0

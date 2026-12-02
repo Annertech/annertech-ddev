@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+#ddev-generated
+#annertech-ddev
+
+## Description: Informs you about available test suites in current project
+## Usage: tests
+## Example: ddev tests
+
+set -euo pipefail
+
+underline=$(tput smul)
+nounderline=$(tput rmul)
+bold=$(tput bold)
+normal=$(tput sgr0)
+
+echo
+
+# ---------------------------------------------------------------------------
+# Backstop
+# ---------------------------------------------------------------------------
+if [ -f "${DDEV_APPROOT}/tests/backstop/backstop.json" ]; then
+  echo "${bold}Backstop:${normal}"
+  echo "  ddev backstop reference"
+  echo "  ddev backstop test"
+  echo "  ddev backstop-results"
+  if [ ! -f "${DDEV_APPROOT}/.ddev/addon-metadata/ddev-backstopjs/manifest.yaml" ]; then
+    echo "  ⚠️  Add-on not installed. Run: ddev add-on get ddev/ddev-backstopjs"
+  fi
+  echo
+fi
+
+# ---------------------------------------------------------------------------
+# Behat
+# ---------------------------------------------------------------------------
+if [ -f "${DDEV_APPROOT}/.ddev/.env.anner" ]; then
+  set -a
+  source "${DDEV_APPROOT}/.ddev/.env.anner"
+  set +a
+fi
+
+if [ -f "${DDEV_APPROOT}/tests/behat/behat.yml" ]; then
+  echo "${bold}Behat:${normal}"
+  echo "  ddev ssh"
+  echo "  cd tests/behat"
+  echo "  bin/behat"
+
+  if [ "${MULTISITE:-0}" = "1" ]; then
+    echo "  ddev robo"
+  fi
+  echo
+fi
+
+# ---------------------------------------------------------------------------
+# Bruno
+# ---------------------------------------------------------------------------
+if [ -f "${DDEV_APPROOT}/tests/bruno/bruno/bruno.json" ]; then
+  echo "${bold}Bruno:${normal}"
+  echo "  Runs outside DDEV, see https://www.usebruno.com/"
+  echo
+fi
+
+# ---------------------------------------------------------------------------
+# Cypress
+# ---------------------------------------------------------------------------
+if [ -f "${DDEV_APPROOT}/cypress.config.js" ]; then
+  echo "${bold}Cypress:${normal}"
+  echo "  ddev cypress-run"
+  echo "  ddev cypress-run --headed"
+  echo "  ddev cypress-open"
+  if [ ! -f "${DDEV_APPROOT}/.ddev/addon-metadata/ddev-cypress/manifest.yaml" ]; then
+    echo "  ⚠️  Add-on not installed. Run: ddev add-on get ddev/ddev-cypress"
+  fi
+  echo
+  echo "If getting X related errors run xhost ${bold}first${normal}!"
+  echo "  xhost +local:"
+  echo
+  echo "You might need to enable drush_endpoint module ${bold}first${normal}!"
+  echo "  drush en drush_endpoint"
+  echo
+fi
+
+# ---------------------------------------------------------------------------
+# PHPUnit
+# ---------------------------------------------------------------------------
+if [ -f "${DDEV_APPROOT}/vendor/bin/phpunit" ]; then
+  echo "${bold}PHPUnit:${normal}"
+  echo "  ddev phpunit"
+  echo
+fi

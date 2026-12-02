@@ -30,6 +30,31 @@ pre_install_actions:
     if [ "${has_old_files}" = true ]; then
       exit 2
     fi
+  - |
+    #ddev-nodisplay
+    #ddev-description:Removing pre-marker renovate template so it can be reinstalled
+    # The renovate template shipped without #ddev-generated, so DDEV refuses to
+    # replace it on update. Drop the unmarked copy and let project_files reinstall it.
+    for file in "${DDEV_APPROOT}/.ddev/scripts/renovate/renovate.json" \
+                "${DDEV_APPROOT}/.ddev/scripts/renovate/renovate.lockfile-only.json" \
+                "${DDEV_APPROOT}/.ddev/scripts/renovate/README.md" \
+                "${DDEV_APPROOT}/.ddev/scripts/renovate/TESTING.md"; do
+      if [ -f "${file}" ] && ! grep -q '#ddev-generated' "${file}"; then
+        rm -f "${file}"
+      fi
+    done
+  - |
+    #ddev-nodisplay
+    #ddev-description:Removing old Dockerfile.imagemagick if ddev-generated
+    file="${DDEV_APPROOT}/.ddev/web-build/Dockerfile.imagemagick"
+    if [ -f "${file}" ]; then
+      if grep -q '#ddev-generated' "${file}"; then
+        rm -f "${file}"
+      else
+        echo "${file} needs to be removed but has been modified by the user. Please check it and remove it manually."
+        exit 2
+      fi
+    fi
   # - |
   #   #ddev-description:check project type
   #   if [ "${DDEV_PROJECT_TYPE}" != "drupal*" ]; then
@@ -91,23 +116,10 @@ project_files:
   - settings.local.devmode.php
   - settings.local.perfmode.php
   - scripts
-  - commands/host/branch
-  - commands/host/cex
-  - commands/host/cim
-  - commands/host/cloudflare
-  - commands/host/cr
-  - commands/host/devmode
-  - commands/host/githooks
-  - commands/host/login
-  - commands/host/protect
-  - commands/host/remote-db
-  - commands/host/timeslip
-  - commands/web/behat
-  - commands/web/check-annertech-ddev
-  - commands/web/platform
-  - commands/web/robo
-  - commands/web/solr-update-config
+  - commands/host
+  - commands/web
   - nginx
+  - phpunit.xml
   # - some-directory/file1.txt
   # - some-directory/file2.txt
   # - extra_files_dir_created_by_this_template/
@@ -115,23 +127,14 @@ project_files:
 
 # List of files and directories that are copied into the global .ddev directory
 # DDEV environment variables can be interpolated into these filenames
-# We are copying universal commands in the global folder too, so that users can use them
-# even if a project doesn't have the addon installed yet.
-# Project level commands take priority.
-global_files:
-  - commands/host/open-issue
-  - commands/host/timew
-  - commands/host/branch
-  - commands/host/cloudflare
-  - commands/host/login
-  - commands/host/timeslip
+# global_files: []
 
 # Version constraint for DDEV that will be validated against the running DDEV executable
 # and prevent add-on from being installed if it doesn't validate.
 # See https://github.com/Masterminds/semver#checking-version-constraints for constraint rules.
 # Available with DDEV v1.23.4+, and works only for DDEV v1.23.4+ binaries
 # example: ddev_version_constraint: '>= v1.23.4'
-ddev_version_constraint: '>= v1.23.4'
+ddev_version_constraint: '>= v1.25.0'
 
 # List of add-on names that this add-on depends on
 dependencies:
@@ -140,67 +143,177 @@ dependencies:
 # DDEV environment variables can be interpolated into these actions.
 # post_install_actions are executed in the context of the target project's .ddev directory.
 post_install_actions:
-  - git add ${DDEV_APPROOT}/.ddev/config.annertech.yaml -f
-  - git add ${DDEV_APPROOT}/.ddev/settings.local.*mode.php -f
-  - git add ${DDEV_APPROOT}/.ddev/commands/host/branch -f
-  - git add ${DDEV_APPROOT}/.ddev/commands/host/cloudflare -f
-  - git add ${DDEV_APPROOT}/.ddev/commands/host/devmode -f
-  - git add ${DDEV_APPROOT}/.ddev/commands/host/githooks -f
-  - git add ${DDEV_APPROOT}/.ddev/commands/host/login -f
-  - git add ${DDEV_APPROOT}/.ddev/commands/host/protect -f
-  - git add ${DDEV_APPROOT}/.ddev/commands/host/remote-db -f
-  - git add ${DDEV_APPROOT}/.ddev/commands/host/timeslip -f
-  - git add ${DDEV_APPROOT}/.ddev/commands/web/behat -f
-  - git add ${DDEV_APPROOT}/.ddev/commands/web/check-annertech-ddev -f
-  - git add ${DDEV_APPROOT}/.ddev/commands/web/robo -f
-  - git add ${DDEV_APPROOT}/.ddev/commands/web/platform -f
-  - git add ${DDEV_APPROOT}/.ddev/commands/web/solr-update-config -f
+  # Populate .env.anner, migrate from old one if needed
+  - |
+    if [ -f .env ]; then
+      source ".env"
+      if [[ ${DDEV_UPSTREAM_PROVIDER:-} ]]; then
+        ddev dotenv set .ddev/.env.anner --ddev-upstream-provider $DDEV_UPSTREAM_PROVIDER
+        git add .env.anner
+        # Remove our old .env file
+        git rm .env
+      fi
+    fi
+  # Rename upstream provider from platform to upsun
+  - |
+    if [ -f .env.anner ]; then
+      source ".env.anner"
+      if [ "${DDEV_UPSTREAM_PROVIDER:-}" = "platform" ]; then
+        ddev dotenv set .ddev/.env.anner --ddev-upstream-provider upsun
+        git add .env.anner
+      fi
+    fi
+  # Remove old files that are no longer needed.
+  - |
+    if [ -f ${DDEV_APPROOT}/.ddev/nginx/noindex.conf ]; then
+      rm ${DDEV_APPROOT}/.ddev/nginx/noindex.conf
+    fi
+  - |
+    if [ ! -f ${DDEV_APPROOT}/.ddev/homeadditions/.bash_aliases ]; then
+      cp ${DDEV_APPROOT}/.ddev/scripts/ddev/homeadditions/.bash_aliases ${DDEV_APPROOT}/.ddev/homeadditions/.bash_aliases
+    fi
+  # Remove deprecated commands
+  - grep -qs '^#annertech-ddev$' ${DDEV_APPROOT}/.ddev/commands/host/_lib/check-drupal-settings-readonly.sh && rm -f ${DDEV_APPROOT}/.ddev/commands/host/_lib/check-drupal-settings-readonly.sh || true
+  - rm -f ${DDEV_APPROOT}/.ddev/scripts/other/dotenvsetter.sh || true
+  - rm -f ${DDEV_APPROOT}/.ddev/commands/host/upsun-command-center-python || true
+  - rm -f ${DDEV_APPROOT}/.ddev/commands/host/platform-ulitool || true
+  - rm -f ${DDEV_APPROOT}/.ddev/commands/host/platform-resume || true
+  - rm -f ${DDEV_APPROOT}/.ddev/commands/host/timeslip || true
+  - rm -f ${DDEV_APPROOT}/.ddev/commands/host/comment || true
+  - rm -f ${DDEV_APPROOT}/.ddev/commands/host/timelog || true
+  - rm -f ${DDEV_APPROOT}/.ddev/commands/host/uptools || true
+  - rm -f ${DDEV_APPROOT}/.ddev/commands/host/upbash || true
+  - rm -f ${DDEV_APPROOT}/.ddev/commands/web/platform-disk-helper || true
+  - rm -f ${DDEV_APPROOT}/.ddev/commands/web/platform-log-checker || true
+  - rm -f ${DDEV_APPROOT}/.ddev/scripts/git-hooks/pre-push.wip || true
+  # Remove all old global commands (no longer installing globally)
+  - rm -f ~/.ddev/commands/host/platform-ulitool || true
+  - rm -f ~/.ddev/commands/host/platform-resume || true
+  - rm -f ~/.ddev/commands/host/timeslip || true
+  - rm -f ~/.ddev/commands/host/annertech-tip-of-the-day || true
+  - rm -f ~/.ddev/commands/host/branch || true
+  - rm -f ~/.ddev/commands/host/cex || true
+  - rm -f ~/.ddev/commands/host/cim || true
+  - rm -f ~/.ddev/commands/host/cloudflare || true
+  - rm -f ~/.ddev/commands/host/comment || true
+  - rm -f ~/.ddev/commands/host/cr || true
+  - rm -f ~/.ddev/commands/host/devmode || true
+  - rm -f ~/.ddev/commands/host/drupal-updater || true
+  - rm -f ~/.ddev/commands/host/githooks || true
+  - rm -f ~/.ddev/commands/host/login || true
+  - rm -f ~/.ddev/commands/host/open-issue || true
+  - rm -f ~/.ddev/commands/host/protect || true
+  - rm -f ~/.ddev/commands/host/remote-db || true
+  - rm -f ~/.ddev/commands/host/t-url || true
+  - rm -f ~/.ddev/commands/host/timelog || true
+  - rm -f ~/.ddev/commands/host/timew || true
+  - rm -f ~/.ddev/commands/host/travel-mode || true
+  - rm -f ~/.ddev/commands/host/uptools || true
+  - rm -f ~/.ddev/commands/host/upbash || true
+  - rm -f ~/.ddev/commands/web/behat || true
+  - rm -f ~/.ddev/commands/web/check-annertech-ddev || true
+  - rm -f ~/.ddev/commands/web/install-bruno || true
+  - rm -f ~/.ddev/commands/web/install-varnish || true
+  - rm -f ~/.ddev/commands/web/phpunit || true
+  - rm -f ~/.ddev/commands/web/platform || true
+  - rm -f ~/.ddev/commands/web/platform-disk-helper || true
+  - rm -f ~/.ddev/commands/web/platform-log-checker || true
+  - rm -f ~/.ddev/commands/web/rector || true
+  - rm -f ~/.ddev/commands/web/robo || true
+  - rm -f ~/.ddev/commands/web/solr-update-config || true
+  - rm -f ~/.ddev/commands/web/upsun || true
+  - rm -rf ${DDEV_APPROOT}/.ddev/commands/common || true
+  # Install new git hooks on add-on install because people don't restart their projects.
+  - cp ${DDEV_APPROOT}/.ddev/scripts/git-hooks/pre-commit ${DDEV_APPROOT}/.git/hooks/pre-commit
+  - cp ${DDEV_APPROOT}/.ddev/scripts/git-hooks/commit-msg ${DDEV_APPROOT}/.git/hooks/commit-msg
+  - cp -r ${DDEV_APPROOT}/.ddev/scripts/.vscode ${DDEV_APPROOT}/
+  - mkdir -p ${DDEV_APPROOT}/.gitlab/merge_request_templates
+  - cp -r ${DDEV_APPROOT}/.ddev/scripts/templates/gitlab/merge_request_templates/Default.md ${DDEV_APPROOT}/.gitlab/merge_request_templates/
+  # Claude Code config
+  - |
+    #ddev-description:Installing Claude Code project config
+    chmod +x ${DDEV_APPROOT}/.ddev/scripts/templates/claude/annertech-account-guard.sh
+    mkdir -p ${DDEV_APPROOT}/.claude
+    install_claude_template() {
+      src="$1"
+      dest="$2"
+      if [ ! -f "${dest}" ]; then
+        cp "${src}" "${dest}"
+      elif grep -q '#ddev-generated' "${dest}"; then
+        cp "${src}" "${dest}"
+      else
+        echo "NOTE: ${dest} no longer carries #ddev-generated, so this project owns it. Leaving it untouched."
+        if ! grep -q 'annertech-account-guard.sh' "${dest}"; then
+          echo "      It does not reference the Annertech account guard. Compare it against ${src}."
+        fi
+      fi
+    }
+    install_claude_template ${DDEV_APPROOT}/.ddev/scripts/templates/claude/settings.json ${DDEV_APPROOT}/.claude/settings.json
+    install_claude_template ${DDEV_APPROOT}/.ddev/scripts/templates/claude/AGENTS.md ${DDEV_APPROOT}/AGENTS.md
+    install_claude_template ${DDEV_APPROOT}/.ddev/scripts/templates/claude/CLAUDE.md ${DDEV_APPROOT}/CLAUDE.md
+  # Renovate config on the composer root
+  - |
+    #ddev-description:Installing Renovate config
+    src="${DDEV_APPROOT}/.ddev/scripts/renovate/renovate.json"
+    dest="${DDEV_APPROOT}/renovate.json"
+    if [ ! -f "${dest}" ] || grep -q '#ddev-generated' "${dest}"; then
+      cp "${src}" "${dest}"
+      git add "${dest}" -f
+    else
+      echo "NOTE: ${dest} no longer carries #ddev-generated, so this project owns it. Leaving it untouched."
+    fi
+  - git add ${DDEV_APPROOT}/.claude/settings.json ${DDEV_APPROOT}/AGENTS.md ${DDEV_APPROOT}/CLAUDE.md -f
+  - git add ${DDEV_APPROOT}/.ddev/config.annertech.yaml ${DDEV_APPROOT}/.ddev/settings.local.*mode.php ${DDEV_APPROOT}/.ddev/phpunit.xml -f
+  - git add ${DDEV_APPROOT}/.ddev/commands/ -f
   - git add ${DDEV_APPROOT}/.ddev/nginx/ -f
   - git add ${DDEV_APPROOT}/.ddev/scripts/ -f
-  - git add ${DDEV_APPROOT}/.ddev/.env -f
-  - git add ${DDEV_APPROOT}/.ddev/addon-metadata/ -f
+  - git add ${DDEV_APPROOT}/.ddev/homeadditions/ -f
   - git add ${DDEV_APPROOT}/.vscode -f
-  - cp -r ${DDEV_APPROOT}/.ddev/scripts/.vscode ${DDEV_APPROOT}/
-  - cp -r ${DDEV_APPROOT}/.ddev/scripts/git-hooks/commit-msg ${DDEV_APPROOT}/.git/hooks/commit-msg
-  - chmod +x ${DDEV_APPROOT}/.git/hooks/commit-msg
+  - git add ${DDEV_APPROOT}/.gitlab/merge_request_templates/ -f
   - |
-    if [ ! -f ${DDEV_APPROOT}/.ddev/.env ]; then
-      cp ${DDEV_APPROOT}/.ddev/scripts/sample.env ${DDEV_APPROOT}/.ddev/.env
-      echo "Please configure upstream provider in .ddev/.env file!"
+    if [ -f ${DDEV_APPROOT}/.ddev/.env.anner ]; then
+      git add ${DDEV_APPROOT}/.ddev/.env.anner -f
     fi
 
 # Shell actions that can be done during removal of the add-on.
 # Files listed in project_files section will be automatically removed here if they contain #ddev-generated line.
 # removal_actions are executed in the context of the target project's .ddev directory.
 removal_actions:
-  - rm config.annertech.yaml
-  - rm settings.local.perfmode.php
-  - rm settings.local.devmode.php
-  - rm commands/host/branch
-  - rm commands/host/protect
-  - rm commands/host/branch
-  - rm commands/host/cex
-  - rm commands/host/cim
-  - rm commands/host/cloudflare
-  - rm commands/host/cr
-  - rm commands/host/devmode
-  - rm commands/host/githooks
-  - rm commands/host/login
-  - rm commands/host/remote-db
-  - rm commands/web/behat
-  - rm commands/web/check-annertech-ddev
-  - rm commands/web/platform
-  - rm commands/web/robo
-  - rm commands/web/solr-update-config
-  - rm nginx/libraries.conf
-  - rm nginx/protect.conf
-  - rm nginx/redirect.conf
-  - rm -rf scripts
   - |
-    if [ -f ${DDEV_APPROOT}/config.hooks.yaml ]; then
-      if grep -q '#ddev-generated' ${DDEV_APPROOT}/config.hooks.yaml; then
-        rm -f ${DDEV_APPROOT}/config.hooks.yaml
-        echo "Unwilling to remove '${DDEV_APPROOT}/config.hooks.yaml' because it does not have #ddev-generated in it; you can manually delete it if it is safe to delete."
+    #ddev-nodisplay
+    #ddev-description:Removing all files tagged with #annertech-ddev
+    # Find and remove all files with #annertech-ddev marker in .ddev directory
+    find ${DDEV_APPROOT}/.ddev -type f -exec grep -l '#annertech-ddev' {} \; 2>/dev/null | while read -r file; do
+      rm -f "$file"
+    done
+    # Remove empty directories
+    find ${DDEV_APPROOT}/.ddev/scripts -type d -empty -delete 2>/dev/null || true
+  - |
+    #ddev-nodisplay
+    #ddev-description:Removing .env.anner if present
+    rm -f ${DDEV_APPROOT}/.ddev/.env.anner
+  - |
+    #ddev-nodisplay
+    #ddev-description:Removing customized annertech tip of the day (on host!)
+    if [ -f ~/.ddev/global_config.yaml ]; then
+      if grep -q 'ANNERTECH_CUSTOM_TIPS_START' ~/.ddev/global_config.yaml; then
+        sed -i '/^##ANNERTECH_CUSTOM_TIPS_START/,/^##ANNERTECH_CUSTOM_TIPS_END/d' ~/.ddev/global_config.yaml
+        rm -f ~/.ddev/.state.yaml ~/.ddev/.remote-config
+      fi
+    fi
+  - |
+    #ddev-nodisplay
+    #ddev-description:Removing web environment tokens
+    if [ -f config.yaml ]; then
+      sed -i '/PLATFORM_ENVIRONMENT/d' config.yaml
+      sed -i '/PLATFORM_PROJECT/d' config.yaml
+    fi
+  - |
+    if [ -f ${DDEV_APPROOT}/.ddev/homeadditions/.bash_aliases ]; then
+      if grep -q '#ddev-generated' ${DDEV_APPROOT}/.ddev/homeadditions/.bash_aliases; then
+        rm -f ${DDEV_APPROOT}/.ddev/homeadditions/.bash_aliases
+      else
+        echo "Unwilling to remove '${DDEV_APPROOT}/.ddev/homeadditions/.bash_aliases' because it does not have #ddev-generated in it; you can manually delete it if it is safe to delete."
       fi
     fi
 

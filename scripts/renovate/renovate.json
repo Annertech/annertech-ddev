@@ -1,0 +1,3 @@
+{
+    "extends": ["https://code.anner.ie/annertech/infra/renovate-config/-/raw/main/default.json"]
+}

@@ -1,17 +1,58 @@
 #!/bin/sh
 #ddev-generated
+#annertech-ddev
+
 ## Description: Run behat inside the web container
 ## Usage: behat [flags] [args]
 ## Example: "ddev behat --tags ~wip"
 
+# Guard: this script may end up on non-DDEV environments (e.g. production) where
+# it must never run. DDEV sets IS_DDEV_PROJECT=true inside the web container.
+if [ "$IS_DDEV_PROJECT" != "true" ]; then
+    echo
+    echo "\033[38;5;208mError: behat can only run inside a DDEV web container.\033[0m"
+    echo "\033[38;5;208mRefusing to run: IS_DDEV_PROJECT is not 'true'.\033[0m"
+    echo
+    exit 1
+fi
+
+# Signal to PHP-FPM (via shared filesystem) that behat is running, so settings.php
+# can disable modules like captcha and antibot that block automated requests.
+touch /var/www/html/web/.behat_testing
+trap "rm -f /var/www/html/web/.behat_testing" EXIT INT TERM
+
+# Use project-root vendor/bin/behat if present
+if [ -f "vendor/bin/behat" ]; then
+    vendor/bin/behat -c tests/behat/behat.yml "$@"
+    exit $?
+fi
+
+# Check if the tests/behat directory exists
+if [ ! -d "tests/behat" ]; then
+    echo
+    echo "\033[38;5;208mError: Directory tests/behat does not exist.\033[0m"
+    echo "\033[38;5;208mAre Behat tests defined for this project?\033[0m"
+    echo
+    exit 1
+fi
+
 # Navigate to the behat directory
 cd tests/behat
 
-# Check if the behat binary exists
-if [ ! -f "bin/behat" ]; then
-    echo "Behat binary not found. Running 'composer install'..."
-    composer install
-fi
+# Always run 'composer install' in tests/behat to ensure dependencies are up-to-date
+composer install
 
-# Run behat with the provided flags/arguments
 bin/behat "$@"
+
+# big_pipe
+# Please use following php code in FeatureContext.php to deal with big_pipe module and failing tests:
+#
+#  /** @BeforeSuite */
+#  public static function disableBigPipe(): void {
+#    \Drupal::service('module_installer')->uninstall(['big_pipe']);
+#  }
+#
+#  /** @AfterSuite */
+#  public static function enableBigPipe(): void {
+#    \Drupal::service('module_installer')->install(['big_pipe']);
+#  }

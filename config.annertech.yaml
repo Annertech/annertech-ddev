@@ -1,14 +1,21 @@
 #ddev-generated
+#annertech-ddev
 hooks:
-  pre-start:
-    - exec-host: "cp .ddev/settings.local.devmode.php ${DDEV_APPROOT}/${DDEV_DOCROOT}/sites/default/settings.local.php"
-    - exec-host: "cp .ddev/scripts/git-hooks/commit-msg .git/hooks/commit-msg"
-    - exec-host: "chmod +x .git/hooks/commit-msg"
   post-start:
+    - exec-host: "ddev githooks"
     - exec-host: "if [ ! $ANNERTECH_LOCAL_DEV ]; then ddev auth ssh; fi"
     - exec-host: "ddev check-annertech-ddev"
+    - exec-host: "ddev devmode on"
   post-import-db:
-    - exec: "drush cr"
+    - exec: "drush cache:rebuild"
     - exec: "drush sql:sanitize -y"
-    - exec: "if [ $(grep 'stage_file_proxy' composer.json) ]; then drush en stage_file_proxy -y; fi"
-    - exec: "drush uli"
+    - exec-host: "ddev devmode on"
+    - exec: "if [[ $(grep 'stage_file_proxy' composer.json) ]]; then drush en stage_file_proxy -y; fi"
+    - exec: "drush user:login"
+  post-pull:
+    - exec: "rm .ddev/.downloads/*.sql.gz"
+    - exec: "echo 'Temporary dumps removed'"
+    # Since we are removing the DB dump, we'll have to download it again for any test.
+    # To save bandwidth and time we can take a snapshot of the sanitized state with DDEV.
+    # - exec-host: "ddev snapshot --name fresh --cleanup --yes"
+    # - exec-host: "ddev snapshot --name fresh"

@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+#ddev-generated
+#annertech-ddev
+
+## Description: Sanity-check Drupal and Upsun configuration
+## Usage: sanity-check [-s] [-b|--best-practices] [-o|--offline]
+## Example: "ddev sanity-check" or "ddev sanity-check -b" or "ddev sanity-check -o"
+## ProjectTypes: drupal10,drupal11
+
+RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; NC='\033[0m'; BOLD='\033[1m'
+SILENT=false
+BEST_PRACTICES=false
+OFFLINE=false
+[[ "$*" == *"-s"* ]] && SILENT=true
+[[ "$*" == *"-b"* || "$*" == *"--best-practices"* ]] && BEST_PRACTICES=true
+[[ "$*" == *"-o"* || "$*" == *"--offline"* ]] && OFFLINE=true
+pass()  { $SILENT || echo -e "${GREEN}  ✓ $1${NC}"; }
+fail()  { echo -e "${RED}  ✗ $1${NC}"; ERRORS=$((ERRORS + 1)); }
+critical_fail() { echo -e "${RED}${BOLD}  ✗ CRITICAL: $1${NC}"; ERRORS=$((ERRORS + 1)); CRITICAL_ERRORS=$((CRITICAL_ERRORS + 1)); }
+warn()  { echo -e "${YELLOW}  ! $1${NC}"; WARNINGS=$((WARNINGS + 1)); }
+bail_if_critical() {
+  if [[ $CRITICAL_ERRORS -gt 0 ]]; then
+    echo ""
+    echo -e "${RED}${BOLD}── $CRITICAL_ERRORS critical error(s) — subsequent checks skipped, push must be blocked ──${NC}"
+    exit 2
+  fi
+}
+title() { echo -e "\n── $1 ──"; }
+group() { echo -e "\n${BOLD}$1${NC}"; }
+# Strips full-line and trailing '#' comments from a YAML file so checks below
+# never match commented-out config (see issue #158).
+strip_yaml() { sed -e 's/#.*$//' "$1" 2>/dev/null; }
+
+# ── Version constraints ──────────────────────────────────────────────────────
+PHP_MIN="8.3"
+DB_MIN_MARIADB="10.11"
+REDIS_REQUIRED_VERSION="8.8"
+DDEV_SOLR_VERSION="v1.2.3"
+UPSUN_SOLR_MIN="9.1"
+CONFIG_READER_MIN=3
+# ─────────────────────────────────────────────────────────────────────────────
+
+ERRORS=0
+WARNINGS=0
+CRITICAL_ERRORS=0
+APPROOT="${DDEV_APPROOT:-.}"
+BEHIND_CDN=false
+CDN_NAME=""
+EXT_FILE=""
+DDEV_DB_TYPE=""
+DDEV_DB_VERSION=""
+LOCK_FILE="$APPROOT/composer.lock"
+DDEV_CONFIG="$APPROOT/.ddev/config.yaml"
+APP_YAML=$(find "$APPROOT" -maxdepth 2 -name ".platform.app.yaml" ! -path "*/.git/*" 2>/dev/null | head -1)
+SERVICES_FILE="$APPROOT/.platform/services.yaml"
+ROUTES_FILE="$APPROOT/.platform/routes.yaml"
+
+[[ -f "$APPROOT/.ddev/.env" ]] && source "$APPROOT/.ddev/.env"
+[[ -f "$APPROOT/.ddev/.env.anner" ]] && source "$APPROOT/.ddev/.env.anner"
+
+LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/_lib"
+
+# ════════════════════════════════════════════════════════════════════════════
+group "DRUPAL"
+# ════════════════════════════════════════════════════════════════════════════
+. "$LIB_DIR/check-drupal-version.sh"
+. "$LIB_DIR/check-drupal-performance.sh"
+. "$LIB_DIR/check-drupal-extensions.sh"
+# DISABLED: buggy — re-enable when fixed
+# . "$LIB_DIR/check-drupal-safe-uninstall.sh"
+. "$LIB_DIR/check-drupal-files-view.sh"
+. "$LIB_DIR/check-drupal-simplei.sh"
+. "$LIB_DIR/check-drupal-gin.sh"
+. "$LIB_DIR/check-drupal-sitemap.sh"
+. "$LIB_DIR/check-drupal-services.sh"
+. "$LIB_DIR/check-drupal-field-group-accordion.sh"
+. "$LIB_DIR/check-drupal-gcm.sh"
+. "$LIB_DIR/check-drupal-install-php.sh"
+$BEST_PRACTICES && . "$LIB_DIR/check-drupal-image-styles.sh"
+
+# ════════════════════════════════════════════════════════════════════════════
+group "COMPOSER"
+# ════════════════════════════════════════════════════════════════════════════
+$OFFLINE || . "$LIB_DIR/check-composer-validate.sh"
+. "$LIB_DIR/check-composer-packages.sh"
+. "$LIB_DIR/check-composer-audit.sh"
+
+# ════════════════════════════════════════════════════════════════════════════
+group "DDEV"
+# ════════════════════════════════════════════════════════════════════════════
+. "$LIB_DIR/check-ddev-database.sh"
+. "$LIB_DIR/check-ddev-solr.sh"
+
+# ════════════════════════════════════════════════════════════════════════════
+if [[ -n "$APP_YAML" ]] && [[ "$DDEV_UPSTREAM_PROVIDER" == "platform" || "$DDEV_UPSTREAM_PROVIDER" == "upsun" ]]; then
+group "UPSUN"
+# ════════════════════════════════════════════════════════════════════════════
+. "$LIB_DIR/check-upsun-project-id.sh"
+. "$LIB_DIR/check-upsun-versions.sh"
+. "$LIB_DIR/check-upsun-apcu.sh"
+. "$LIB_DIR/check-drupal-cdn.sh"
+. "$LIB_DIR/check-upsun-botbuster.sh"
+fi
+
+# ── Summary ─────────────────────────────────────────────────────────────────
+echo ""
+if [[ $CRITICAL_ERRORS -gt 0 ]]; then
+  echo -e "${RED}${BOLD}── $CRITICAL_ERRORS critical error(s), $ERRORS total error(s) — push must be blocked ──${NC}"
+  exit 2
+elif [[ $ERRORS -gt 0 ]]; then
+  echo -e "${RED}── $ERRORS error(s) found ──${NC}"
+  exit 1
+elif [[ $WARNINGS -gt 0 ]]; then
+  echo -e "${YELLOW}── All checks passed with $WARNINGS warning(s) ──${NC}"
+else
+  echo -e "${GREEN}── All checks passed ──${NC}"
+fi

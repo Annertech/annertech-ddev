@@ -1,0 +1,151 @@
+#!/usr/bin/env bash
+#ddev-generated
+#annertech-ddev
+#teamwork-api
+
+## Description: Post a comment to a Teamwork task
+## Usage: tw-comment [-v] [-t task_id] "<comment>"
+## Example: ddev tw-comment "Fixed the issue"
+## Example: ddev tw-comment -t 12345678 "Comment on specific task"
+## Aliases: tw-comment, comment
+
+VERBOSE=false
+TASK_ID_OVERRIDE=""
+
+# Parse flags
+while [[ "$1" == -* ]]; do
+  case "$1" in
+    -v)
+      VERBOSE=true
+      echo "Verbose mode enabled."
+      shift
+      ;;
+    -t)
+      TASK_ID_OVERRIDE="$2"
+      shift 2
+      ;;
+    *)
+      echo "Unknown option: $1"
+      exit 1
+      ;;
+  esac
+done
+
+COMMENT=$1
+
+LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/_lib"
+. "$LIB_DIR/tw-curl.sh"
+
+TW_API_KEY="${TEAMWORK_API_KEY}"
+DOMAIN="${TEAMWORK_DOMAIN}"
+
+if [[ -z "$TW_API_KEY" || -z "$DOMAIN" ]]; then
+  echo "Error: TEAMWORK_API_KEY and TEAMWORK_DOMAIN environment variables must be set."
+  exit 1
+fi
+
+# Use override if provided, otherwise extract from branch, otherwise prompt
+if [[ -n "$TASK_ID_OVERRIDE" ]]; then
+  TASK_ID="$TASK_ID_OVERRIDE"
+else
+  branch_name=$(git rev-parse --abbrev-ref HEAD)
+  if [[ $branch_name =~ T-([0-9]+) ]]; then
+    TASK_ID="${BASH_REMATCH[1]}"
+  else
+    prev_branch=$(git rev-parse --abbrev-ref @{-1} 2>/dev/null)
+    if [[ -n "$prev_branch" && "$prev_branch" != "@{-1}" && $prev_branch =~ T-([0-9]+) ]]; then
+      TASK_ID="${BASH_REMATCH[1]}"
+      echo "No task ID in current branch. Found T-${TASK_ID} in previous branch: $prev_branch"
+      read -p "Continue with T-${TASK_ID}? (Y/n): " confirm
+      confirm=${confirm:-Y}
+      if [[ "$confirm" =~ ^[Nn] ]]; then
+        read -e -p "Enter task ID: " TASK_ID
+        if [[ -z "$TASK_ID" ]]; then
+          echo "Error: Task ID is required."
+          exit 1
+        fi
+      fi
+    else
+      echo "No task ID found in the branch name."
+      read -e -p "Enter task ID: " TASK_ID
+      if [[ -z "$TASK_ID" ]]; then
+        echo "Error: Task ID is required."
+        exit 1
+      fi
+    fi
+  fi
+fi
+
+# Prompt for comment if not provided
+if [[ -z "$COMMENT" ]]; then
+  echo "Enter comment (press Ctrl+D to finish):"
+  COMMENT=$(cat)
+
+  if [[ -z "$COMMENT" ]]; then
+    echo "Error: Comment cannot be empty."
+    exit 1
+  fi
+fi
+
+# Check if comment contains special characters that need escaping
+# Backticks, quotes, backslashes, dollar signs need jq for safe JSON encoding
+if [[ "$COMMENT" =~ [\`\"\\$] ]]; then
+  # Special characters detected - use jq for proper escaping
+  if ! command -v jq &> /dev/null; then
+    echo "Error: Your comment contains special characters (\`, \", \\, \$) that require jq for safe encoding."
+    echo "Please install jq: https://jqlang.github.io/jq/download/"
+    exit 1
+  fi
+
+  DATA=$(jq -n --arg body "$COMMENT" '{
+    comment: {
+      body: $body,
+      "content-type": "TEXT"
+    }
+  }')
+else
+  # No special characters - use simple heredoc
+  DATA=$(cat <<EOF
+{
+  "comment": {
+    "body": "$COMMENT",
+    "content-type": "TEXT"
+  }
+}
+EOF
+)
+fi
+
+if ! [[ "$TASK_ID" =~ ^[0-9]+$ ]]; then
+  echo "Error: Task ID must be numeric"
+  exit 1
+fi
+
+URL="https://${DOMAIN}/tasks/${TASK_ID}/comments.json"
+
+if [ "$VERBOSE" = true ]; then
+  echo "Posting comment to Task ${TASK_ID}..."
+  echo "Using Domain: '${DOMAIN}'"
+  echo "Constructed URL: $URL"
+  echo "Payload: $DATA"
+
+  # Execute Request with verbose output
+  tw_curl -v \
+    -H "Content-Type: application/json" \
+    -X POST "$URL" \
+    -d "$DATA"
+  echo "" # Newline for clean output
+else
+  # Execute Request silently
+  RESPONSE=$(tw_curl -s -w "%{http_code}" -o /dev/null \
+    -H "Content-Type: application/json" \
+    -X POST "$URL" \
+    -d "$DATA")
+
+  if [[ "$RESPONSE" =~ ^2 ]]; then
+    echo "Done."
+    echo "https://${DOMAIN}/app/tasks/${TASK_ID}"
+  else
+    echo "Error: API returned HTTP $RESPONSE"
+  fi
+fi
