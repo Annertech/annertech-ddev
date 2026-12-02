@@ -9,6 +9,7 @@
 ## Example: ddev tw-timelog $(timew summary $TASK_ID | tail -2 | head -1 | xargs)
 ## Example: ddev tw-timelog -b 1h15m "Client work (billable)"
 ## Example: ddev tw-timelog -u 30m "Internal meeting (unbillable)"
+## Example: ddev tw-timelog -t 12345678 -b 45m "Code review"  (no terminal: -t or a T-ID branch, time, description and -b/-u are required)
 ## Aliases: tw-timelog, timelog, timeslip
 
 VERBOSE=false
@@ -99,6 +100,7 @@ parse_time() {
 
 LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/_lib"
 . "$LIB_DIR/tw-curl.sh"
+. "$LIB_DIR/tw-tty.sh"
 
 TW_API_KEY="${TEAMWORK_API_KEY}"
 DOMAIN="${TEAMWORK_DOMAIN}"
@@ -117,7 +119,12 @@ else
     TASK_ID="${BASH_REMATCH[1]}"
   else
     prev_branch=$(git rev-parse --abbrev-ref @{-1} 2>/dev/null)
-    if [[ -n "$prev_branch" && "$prev_branch" != "@{-1}" && $prev_branch =~ T-([0-9]+) ]]; then
+    if ! tw_has_tty; then
+      if [[ -n "$prev_branch" && "$prev_branch" != "@{-1}" && $prev_branch =~ T-([0-9]+) ]]; then
+        tw_need_flag "a task ID (previous branch has T-${BASH_REMATCH[1]})" "-t ${BASH_REMATCH[1]} to confirm it"
+      fi
+      tw_need_flag "a task ID (none in the branch name)" "-t TASK_ID"
+    elif [[ -n "$prev_branch" && "$prev_branch" != "@{-1}" && $prev_branch =~ T-([0-9]+) ]]; then
       TASK_ID="${BASH_REMATCH[1]}"
       echo "No task ID in current branch. Found T-${TASK_ID} in previous branch: $prev_branch"
       read -p "Continue with T-${TASK_ID}? (Y/n): " confirm
@@ -142,6 +149,7 @@ fi
 
 # Prompt for time if not provided
 if [[ -z "$TIME_INPUT" ]]; then
+  tw_has_tty || tw_need_flag "the time" "it as the first argument, e.g. 1h15m"
   echo "Time formats: 1h15m, 75m, 1.25 (decimal hours), 75 (plain minutes)"
   read -e -p "Enter time: " TIME_INPUT
   if [[ -z "$TIME_INPUT" ]]; then
@@ -154,6 +162,7 @@ TOTAL_MINUTES=$(parse_time "$TIME_INPUT")
 
 # Prompt for description if not provided
 if [[ -z "$COMMENT" ]]; then
+  tw_has_tty || tw_need_flag "a description" "it as the second argument"
   echo "Enter description:"
   read -e COMMENT
   if [[ -z "$COMMENT" ]]; then
@@ -164,6 +173,7 @@ fi
 
 # Prompt for billable status if neither -b nor -u flag was used
 if [[ "$BILLABLE_SET" == "false" ]]; then
+  tw_has_tty || tw_need_flag "billable status" "-b (billable) or -u (unbillable)"
   read -p "Is this billable? (Y/n): " billable_input
   billable_input=${billable_input:-Y}
   if [[ "$billable_input" =~ ^[Nn] ]]; then
