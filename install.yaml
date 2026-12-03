@@ -118,8 +118,10 @@ project_files:
   - scripts
   - commands/host
   - commands/web
+  - phpqa
+  - docker-compose.phpqa.yml
   - nginx
-  - phpunit.xml
+
   # - some-directory/file1.txt
   # - some-directory/file2.txt
   # - extra_files_dir_created_by_this_template/
@@ -143,6 +145,11 @@ dependencies:
 # DDEV environment variables can be interpolated into these actions.
 # post_install_actions are executed in the context of the target project's .ddev directory.
 post_install_actions:
+  - |
+    # Remove the legacy Annertech PHPUnit command.
+    if [ -f ${DDEV_APPROOT}/.ddev/commands/web/phpunit ]; then
+      rm ${DDEV_APPROOT}/.ddev/commands/web/phpunit
+    fi
   # Populate .env.anner, migrate from old one if needed
   - |
     if [ -f .env ]; then

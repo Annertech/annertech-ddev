@@ -1,0 +1,15 @@
+#ddev-generated
+services:
+  phpqa:
+    container_name: ddev-${DDEV_SITENAME}-phpqa
+    # Override image with " ddev dotenv set .ddev/.env.phpqa --phpqa-image=registry.example.com/team/phpqa:8.4 "
+    image: "${PHPQA_IMAGE:-docker.io/jakzal/phpqa:latest}"
+    working_dir: /var/www/html
+    volumes:
+      - ".:/mnt/ddev_config"
+      - "../:/var/www/html:cached"
+      - ddev-global-cache:/mnt/ddev-global-cache
+    command: ["sleep", "infinity"]
+    restart: "no"
+    depends_on:
+      - db
