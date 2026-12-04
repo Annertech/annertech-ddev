@@ -53,7 +53,12 @@ if [ "$BACKEND" = "glab" ]; then
       | jq -rs '.[][] | select(.archived != true) | "\(.id)\t\(.path_with_namespace)\t\(.default_branch // "main")"'
   }
   get_file() { # <id> <branch> <url-encoded path>
-    "${api[@]}" "projects/$1/repository/files/$3/raw?ref=$2" 2>/dev/null
+    # glab api (seen on 1.36) exits 0 on a 404 and prints the error JSON, so
+    # treat a {"message":"404 ..."} body as a missing file.
+    local out
+    out=$("${api[@]}" "projects/$1/repository/files/$3/raw?ref=$2" 2>/dev/null) || return 1
+    [[ "$out" == '{"message":"4'* ]] && return 1
+    printf '%s\n' "$out"
   }
   preflight() {
     # glab defaults to gitlab.com when the host can't be inferred from the git

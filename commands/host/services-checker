@@ -1,0 +1,196 @@
+#!/usr/bin/env bash
+#ddev-generated
+#annertech-ddev
+
+## Description: Scan all GitLab projects' .platform/services.yaml and report Upsun service versions (redis, mariadb, solr...)
+## Usage: services-checker [service-type-regex] [max-version]
+## Example: "ddev services-checker" or "ddev services-checker redis" or "ddev services-checker redis 8.0" or "ddev services-checker 'mysql|mariadb'"
+## Aliases: svcv
+
+set -euo pipefail
+
+# ==============================================================================
+# services-checker (alias: svcv)
+# ------------------------------------------------------------------------------
+# Offline scan of every project under a GitLab group (default: clients) for
+# `.platform/services.yaml`, reporting every service's `type: 'name:X.Y'`.
+# No clone. Same glab/curl backends and env vars as php-checker.
+#
+#   ddev services-checker                   all services, grouped by type
+#   ddev services-checker redis             only redis
+#   ddev services-checker redis 8.0         redis at or below 8.0 (EOL hunt)
+#   ddev services-checker 'mysql|mariadb'   type is an extended regex
+#
+# Env:
+#   GITLAB_GROUP   group path to scan (default: clients)
+#   GITLAB_HOST    (glab mode) force a glab host instead of auto-detect
+#   GITLAB_URL     (curl mode) GitLab base URL, required
+#   GITLAB_TOKEN   (curl mode) token with read_api scope, required
+#   DEBUG          if set, log every scanned project
+#   PACKAGE_CHECKER_BACKEND  force "glab" or "curl"
+# Deps: jq, plus either glab OR curl
+# ==============================================================================
+
+FILTER="${1:-}"
+MAXVER="${2:-}"
+if [ -n "$MAXVER" ] && [ -z "$FILTER" ]; then
+  echo "ERROR: a max version needs a service type, e.g. 'services-checker redis 8.0'." >&2
+  exit 1
+fi
+
+GROUP="${GITLAB_GROUP:-clients}"
+SVCFILE=".platform/services.yaml"
+ENV_ANNER=".ddev/.env.anner"
+GID="${GROUP//\//%2F}"   # url-encode any subgroup slashes
+
+# --- pick backend -------------------------------------------------------------
+BACKEND="${PACKAGE_CHECKER_BACKEND:-}"
+if [ -z "$BACKEND" ]; then
+  if command -v glab >/dev/null 2>&1; then BACKEND=glab; else BACKEND=curl; fi
+fi
+
+if [ "$BACKEND" = "glab" ]; then
+  command -v glab >/dev/null 2>&1 || { echo "ERROR: glab not installed." >&2; exit 1; }
+  api=(glab api)
+  [ -n "${GITLAB_HOST:-}" ] && api+=(--hostname "$GITLAB_HOST")
+
+  list_projects() {
+    "${api[@]}" --paginate \
+      "groups/$GID/projects?include_subgroups=true&archived=false&per_page=100" \
+      | jq -rs '.[][] | select(.archived != true) | "\(.id)\t\(.path_with_namespace)\t\(.default_branch // "main")"'
+  }
+  get_file() { # <id> <branch> <url-encoded path>
+    # glab api (seen on 1.36) exits 0 on a 404 and prints the error JSON, so
+    # treat a {"message":"404 ..."} body as a missing file.
+    local out
+    out=$("${api[@]}" "projects/$1/repository/files/$3/raw?ref=$2" 2>/dev/null) || return 1
+    [[ "$out" == '{"message":"4'* ]] && return 1
+    printf '%s\n' "$out"
+  }
+  preflight() {
+    # glab defaults to gitlab.com when the host can't be inferred from the git
+    # remote, silently returning 0 projects. Treat empty as a config error.
+    local n
+    n=$(list_projects 2>/dev/null | grep -c . || true)
+    if [ "${n:-0}" -eq 0 ]; then
+      echo "ERROR: glab returned 0 projects for group '$GROUP'." >&2
+      echo "  Run from a project on the right GitLab, 'glab auth login'," >&2
+      echo "  or set GITLAB_HOST to your GitLab host." >&2
+      exit 1
+    fi
+  }
+else
+  : "${GITLAB_URL:?curl backend needs GITLAB_URL (your GitLab base URL)}"
+  : "${GITLAB_TOKEN:?curl backend needs GITLAB_TOKEN (read_api scope)}"
+  hdr=(--header "PRIVATE-TOKEN: $GITLAB_TOKEN")
+
+  list_projects() {
+    local page=1 resp
+    while :; do
+      resp=$(curl -sf "${hdr[@]}" \
+        "$GITLAB_URL/api/v4/groups/$GID/projects?include_subgroups=true&archived=false&per_page=100&page=$page")
+      [ "$(jq length <<<"$resp")" -eq 0 ] && break
+      jq -r '.[] | select(.archived != true) | "\(.id)\t\(.path_with_namespace)\t\(.default_branch // "main")"' <<<"$resp"
+      page=$((page+1))
+    done
+  }
+  get_file() { # <id> <branch> <url-encoded path>
+    curl -sf "${hdr[@]}" "$GITLAB_URL/api/v4/projects/$1/repository/files/$3/raw?ref=$2"
+  }
+  preflight() {
+    local probe
+    probe=$(curl -s -o /dev/null -w '%{http_code}' "${hdr[@]}" "$GITLAB_URL/api/v4/groups/$GID")
+    case "$probe" in
+      200) ;;
+      401) echo "ERROR: 401 unauthorized - bad/expired GITLAB_TOKEN." >&2; exit 1 ;;
+      404) echo "ERROR: 404 - group '$GROUP' not found or token lacks access." >&2; exit 1 ;;
+      *)   echo "ERROR: GitLab returned HTTP $probe for group '$GROUP'." >&2; exit 1 ;;
+    esac
+  }
+fi
+
+# Print "type<TAB>version<TAB>service-name" for each top-level service in a
+# services.yaml read from stdin. Only the first `type:` under each top-level key
+# counts, so nested keys in `configuration:` cannot be mistaken for a service.
+parse_services() {
+  awk '
+    /^[^[:space:]#][^:]*:/ { svc = $0; sub(/:.*/, "", svc); done = 0; next }
+    !done && svc != "" && /^[[:space:]]+type:/ {
+      v = $0
+      sub(/^[[:space:]]+type:[[:space:]]*/, "", v)
+      sub(/[[:space:]]+#.*/, "", v)
+      gsub(/["\047[:space:]]/, "", v)
+      n = index(v, ":")
+      t = (n ? substr(v, 1, n - 1) : v); ver = (n ? substr(v, n + 1) : "?")
+      if (ver == "") ver = "?"
+      printf "%s\t%s\t%s\n", t, ver, svc
+      done = 1
+    }'
+}
+
+# true when $1 <= $2 in version order
+ver_le() { [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -1)" = "$1" ]; }
+
+label="all services"
+[ -n "$FILTER" ] && label="services matching '$FILTER'"
+[ -n "$MAXVER" ] && label="$label at or below $MAXVER"
+echo "Scanning group '$GROUP' for $label (backend: $BACKEND) ..." >&2
+preflight
+
+scanned=0; nofile=0; hits=0
+rows=()   # "type<TAB>version<TAB>repo<TAB>service<TAB>provider"
+while IFS=$'\t' read -r id name branch; do
+  name="${name#"$GROUP"/}"   # drop the group prefix for display
+  scanned=$((scanned+1))
+  [ -n "${DEBUG:-}" ] && echo "  scanning: $name ($branch)" >&2
+
+  if ! raw=$(get_file "$id" "$branch" "${SVCFILE//\//%2F}"); then
+    nofile=$((nofile+1))
+    continue
+  fi
+
+  matched=()
+  while IFS=$'\t' read -r stype sver sname; do
+    [ -z "$stype" ] && continue
+    if [ -n "$FILTER" ] && ! grep -qiE "^($FILTER)$" <<<"$stype"; then continue; fi
+    if [ -n "$MAXVER" ] && { [ "$sver" = "?" ] || ! ver_le "$sver" "$MAXVER"; }; then continue; fi
+    matched+=("$stype"$'\t'"$sver"$'\t'"$name"$'\t'"$sname")
+  done < <(parse_services <<<"$raw")
+  [ "${#matched[@]}" -eq 0 ] && continue
+
+  # hosting provider, only fetched for projects that will be printed
+  provider=""
+  if env_raw=$(get_file "$id" "$branch" "${ENV_ANNER//\//%2F}"); then
+    provider=$(grep -E '^DDEV_UPSTREAM_PROVIDER=' <<<"$env_raw" | head -1 | cut -d= -f2 \
+               | tr -d '"' | tr -d "'" | tr -d '[:space:]' | tr '[:lower:]' '[:upper:]' || true)
+  fi
+  for m in "${matched[@]}"; do rows+=("$m"$'\t'"$provider"); done
+  hits=$((hits+1))
+done < <(list_projects | awk -F'\t' '!seen[$1]++')
+
+echo "------------------------------------------------"
+
+# grouped by service type, then version, then project name (case-insensitive).
+# With a max version every hit is shown in red: those are the ones to upgrade.
+if [ "${#rows[@]}" -gt 0 ]; then
+  colour=$'\033[0;32m'; [ -n "$MAXVER" ] && colour=$'\033[0;31m'
+  printf '%s\n' "${rows[@]}" \
+    | sort -t$'\t' -k1,1f -k2,2V -k3,3f \
+    | awk -F'\t' -v C="$colour" -v B=$'\033[1m' -v N=$'\033[0m' '
+        $1 != last { if (last != "") print ""; print B $1 N; last = $1 }
+        {
+          host = ($5 != "") ? ", hosted on " $5 : ""
+          printf "  %-8s %s%s%s (%s)%s\n", $2, C, $3, N, $4, host
+          count[$1 " " $2]++
+          if (!(($1 " " $2) in order)) { order[$1 " " $2] = ++k; keys[k] = $1 " " $2 }
+        }
+        END {
+          print "\nSummary:"
+          for (i = 1; i <= k; i++) printf "  %-24s %d\n", keys[i], count[keys[i]]
+        }'
+else
+  echo "No matching services found."
+fi
+
+echo "------------------------------------------------"
+echo "Scanned $scanned project(s); $hits with matches; $nofile without $SVCFILE on default branch." >&2

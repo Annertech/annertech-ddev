@@ -38,6 +38,7 @@ DDEV workflow.
 - - [`open-issue` - `tw-open`](commands/host/open-issue): Opens Teamwork issue for current branch
 - - [`package-checker` - `wtfiow`](commands/host/package-checker): Scan all GitLab projects' `composer-manifest.yaml` for a composer package and flag insecure versions (needs `GITLAB_TOKEN`, see [install notes](#package-checker-setup))
 - - [`php-checker` - `phpv`](commands/host/php-checker): Scan all GitLab projects' `.platform.app.yaml` and report each project's Upsun PHP version (same GitLab setup as `package-checker`)
+- - [`services-checker` - `svcv`](commands/host/services-checker): Scan all GitLab projects' `.platform/services.yaml` and report Upsun service versions, e.g. `ddev svcv redis 8.0` lists projects on redis 8.0 or lower (same GitLab setup as `package-checker`)
 - - [`protect [on|off|reset]`](commands/host/protect): Enable or disable basic auth on a nixsal hosted dev project - [see file](commands/host/protect)
 - - [`remote-db`](commands/host/remote-db): Get latest DB from live site
 - - [`sanity-check`](commands/host/sanity-check): Sanity-check project settings, configs etc
@@ -57,6 +58,7 @@ DDEV workflow.
 - - [`upsun-dashboard`](commands/host/upsun-dashboard): Open Upsun project dashboard in browser
 - Provides **web container** commands:
 - - [`behat`](commands/web/behat): Runs behat
+- - [`dr`](commands/web/dr): Runs Drupal core's `dr` CLI (Drupal 11.4+)
 - - [`install-bruno`](commands/web/install-bruno): Prepare bruno configuration
 - - [`install-varnish`](commands/web/install-varnish): Installs and configures Varnish on Upsun project. See [Varnish command README](scripts/varnish/README.md)
 - - [`phpunit`](commands/web/phpunit): Runs phpunit tests

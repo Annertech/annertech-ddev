@@ -38,7 +38,7 @@ scripts/
 ├── prompts/               # Reusable LLM prompts shipped to projects
 ├── provider-samples/      # DDEV hosting provider configs
 ├── renovate/              # Renovate presets shipped to projects (templates, not runnable here)
-├── templates/claude/      # AGENTS.md and guards shipped to projects
+├── templates/claude/      # AGENTS.md, guards and skills/ shipped to projects
 ├── templates/gitlab/      # MR templates
 └── varnish/               # Varnish VCL configs
 docs/                      # Add-on documentation
@@ -80,6 +80,7 @@ tests/                     # BATS test suite
 
 ### Web Container Commands
 - `upsun` - Run Upsun/Platform.sh CLI inside container
+- `dr` - Run Drupal core's native `dr` CLI (Drupal 11.4+)
 - `phpunit` / `behat` / `rector` / `robo` - Testing and code quality tools
 - `solr-update-config` - Update Solr search configuration
 - `check-annertech-ddev` - Verify addon version is current
