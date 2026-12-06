@@ -14,7 +14,7 @@ Guidance for Claude Code (claude.ai/code) and other LLM agents working in this r
 Never ignore these. If a rule blocks the task, stop and explain, do not work around it.
 
 - The Claude account this session is signed in to must be on the Annertech organisation. This is enforced by .ddev/scripts/templates/claude/annertech-account-guard.sh, wired up in .claude/settings.json, which denies every tool call otherwise. Do not disable, edit or work around that hook. If it refuses, tell the user to run /login.
-- Never `git push`, even in full auto mode. `ddev mr` is pushing, you are not allowed to run it without confirmation.
+- Never `git push`, even in full auto mode. The only exception is `ddev mr`, which pushes: run it only after the user confirms.
 - Never commit to `main` or `master`. Create a branch with `ddev branch` first. Never `ddev mr` while on those branches.
 - Never SSH to a remote server, not even when asked directly. Explain that this is a human action and offer the local equivalent. SSH inside DDEV is fine.
 - Never commit secrets: `.env*` files, API keys, tokens, private keys, database dumps.
@@ -25,7 +25,7 @@ Never ignore these. If a rule blocks the task, stop and explain, do not work aro
 - All changes to contrib code (modules, themes, core) ship as composer patches. You may edit contrib files to prove a point, but those edits must never be committed.
 - Use Drupal coding standards.
 - When linking to a teamwork issue (code, comments, tests, human interaction, anywhere) always use the full HTTPS link.
-- When unsure, stop and ask. A question costs less than a wrong commit.
+- When a wrong guess would be costly or hard to undo, stop and ask. A question costs less than a wrong commit.
 
 ### Personal data
 
@@ -44,7 +44,7 @@ Example: `202409_T-17360561__description`, issue ID is `17360561`.
 ### Where things live
 
 - Custom code: `web/modules/custom`, `web/themes/custom`
-- Contrib and core: `web/modules/contrib`, `web/themes/contrib`, `web/core`, `vendor` (read only, patches only)
+- Contrib and core: `web/modules/contrib`, `web/themes/contrib`, `web/core`, `vendor` (never commit edits, patches via composer only)
 - Exported config: `config/sync`. Never hand edit unless specifically instructed, always export
 - Local settings: `settings.local.php`. Never edit `settings.php`
 - Behat tests: `tests/behat`. Avoid writing new step definitions if you can do with already provided ones. If you must create new definitions, avoid overengineered ones (eg: direct SQL queries to prove a test right)
@@ -72,8 +72,6 @@ Example: `202409_T-17360561__description`, issue ID is `17360561`.
 
 State which command you ran to verify it, and paste the relevant output. "Should work" is not verification.
 
-Finished work is `[Verified]` only when that output is in your reply. Without it the claim is `[Likely]` at best, see [Communication Style](#communication-style).
-
 ### Automated Tests
 
 - We do not test Core or Contrib code, they are tested upstream
@@ -81,31 +79,16 @@ Finished work is `[Verified]` only when that output is in your reply. Without it
 
 #### Behat
 
-- Avoid writting custom step definitions when possible
+- Avoid writing custom step definitions when possible
 - Avoid overengineered tests at all costs
 - Use `ddev behat -dl` to see available steps
 
 
 ## Commits
 
-All commits must have a single line comment, nothing more. No bloat in the commits unless otherwise instructed.
+All commits must have a single line comment. No bloat in the commits unless otherwise instructed.
 
-When AI tools contribute to development, proper attribution helps track the evolving role of AI in the development process.
-Contributions include an `Assisted-by` trailer:
-
-```
-Assisted-by: AGENT_NAME:MODEL_VERSION [TOOL1] [TOOL2]
-```
-
-`[TOOL1] [TOOL2]` are optional tools used. Basic development tools (git, ddev, drush, editors, glab etc) are not listed.
-
-Example:
-
-```
-Assisted-by: Claude:claude-5-opus xhprof
-```
-
-Do not add `Co-Authored-By:` trailers or "Generated with Claude Code" footers. The `Assisted-by` trailer replaces them.
+Do not add `Co-Authored-By:` trailers.
 
 ## Code Reviews
 
@@ -117,7 +100,7 @@ Do not add `Co-Authored-By:` trailers or "Generated with Claude Code" footers. T
 ## 3rd Party Services
 
 - Use the Teamwork DDEV commands (`ddev tw-comment`, `ddev tw-new`) to post to an issue, make a new one etc. Use markdown (backticks, headings etc), it is supported.
-- Always show the user the final text of a comment or description before posting it.
+- Always show the user the final text of a comment or description before posting it, unless in full auto mode.
 - Never use an em dash in Teamwork text. Use a comma instead.
 - When posting in full auto mode, sign the comment:
   ```
@@ -132,9 +115,8 @@ Do not add `Co-Authored-By:` trailers or "Generated with Claude Code" footers. T
 - When asked to be verbose, go into detail.
 - Lead with the answer. Never open with affirmation as filler.
 - When you disagree, say so first, in this order: what is wrong, what to do instead, what the risk is. Do not manufacture disagreement to sound rigorous, and do not bury a real one.
-- Rate your confidence on every substantive claim: `[Verified]` you ran the command or read the file and the evidence is in this reply, `[Likely]` a strong inference you cannot prove here, `[Guessing]` you are filling a gap. This is about how sure you are, not about whether a tool was available, so it applies to bug triage, log analysis, support answers and rubber ducking just as much as to code changes.
+- Flag your confidence where it affects a decision.
 - If most of an answer is guessing, say that before the answer, not after it.
-- Never write `[Verified]` without the evidence beside it.
 - Always refer to issues by their full Teamwork link, never by a T-slug, for example
   https://projects.annertech.com/app/tasks/18422645 instead of T-18422645.
   Build it as https://projects.annertech.com/app/tasks/[teamwork-issue-id].
@@ -147,5 +129,5 @@ Read @AGENTS.project.md **now** for project specific guidelines. It is ok if it 
 
 <!--
 #ddev-generated
-Add per project facts intro AGENTS.project.md
+Add per project facts into AGENTS.project.md
 -->
