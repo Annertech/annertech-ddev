@@ -90,6 +90,19 @@ All commits must have a single line comment. No bloat in the commits unless othe
 
 Do not add `Co-Authored-By:` trailers.
 
+### Commit order
+
+Split a piece of work into several commits, in this order. Skip a step that has no changes.
+
+1. `composer.json` and `composer.lock` only.
+2. Generated files: `vendor`, `web/core`, `web/modules/contrib`, `web/themes/contrib`, and `composer-manifest.yaml` if the project has one.
+3. Custom code (`web/modules/custom`, `web/themes/custom`), in several logical commits if needed.
+4. Exported config (`config/sync`), last, in several logical commits if needed.
+
+Documentation changes, such as a README, go in their own commit after these.
+
+When one file holds changes for two commits, stage only the relevant part of it, for example with `git add -p` or `git apply --cached`.
+
 ## Code Reviews
 
 - Use the `glab` command for code reviews.
