@@ -48,6 +48,7 @@ $config['shield.settings']['shield_enable'] = FALSE;
 
 // Disable TFA locally.
 $config['tfa.settings']['enabled'] = FALSE;
+$config['email_tfa.settings']['status'] = FALSE;
 
 // Disable OpenTelemetry locally.
 $config['opentelemetry.settings']['disable'] = true;
