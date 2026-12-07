@@ -212,7 +212,7 @@ if [ "$HTTP_CODE" -eq 201 ] || [ "$HTTP_CODE" -eq 200 ]; then
     if tw_has_tty; then
         ddev tw-tag-issue -t "$NEW_TASK_ID"
     else
-        echo_yellow "Tagging skipped (no terminal). Run: ddev tw-tag-issue -t $NEW_TASK_ID"
+        echo_yellow "Tagging skipped (no terminal). Run: ddev tw-tag-issue -t $NEW_TASK_ID --tag NAME"
     fi
 else
     echo_red "✗ Failed to create task (HTTP $HTTP_CODE)"
