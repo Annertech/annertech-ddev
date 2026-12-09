@@ -9,7 +9,7 @@ Both files share most of their baseline overrides:
 - Enables `drush_endpoint` (`drush_endpoint_enabled`, `drush_endpoint_allow_uli`).
 - Sets a `simple_environment_indicator` banner (purple `#4A0080`) — `'LOCAL DEVMODE'` vs `'LOCAL PERFORMANCE MODE'` text distinguishes the two modes visually in the admin toolbar.
 - Points Stage File Proxy's `origin` at `getenv('STAGE_FILE_PROXY_URL')`.
-- Overrides the Search API Solr connector to use the local `solr` service (`http://solr:8983/`, core `dev`).
+- Includes `sites/default/settings.local.solr.php` (created by `ddev solr-setup`), falling back to the add-on template `.ddev/scripts/templates/solr/settings.local.solr.php`. It overrides the Search API Solr connector to use the local `solr` service (`http://solr:8983/`, core `dev`). When `.ddev/addon-metadata/solr/manifest.yaml` names `ddev/ddev-solr`, it also switches the connector to `solr_cloud_basic_auth` (context `solr`, user `solr`, password `SolrRocks`); the stored, exported server keeps its own connector. `ANNERTECH_SOLR_NO_CLOUD=1` in the environment skips that switch (used by `solr:update-config`).
 - Overrides SMTP settings to point at `localhost:1025` (a local mail-capture tool such as Mailhog), with blank credentials.
 - Defaults `file_private_path` to `../private` if not already set.
 - Disables Shield, TFA, IP restriction (`restrict_ip`), OpenTelemetry (`opentelemetry.settings.disable`), and clears the Fastly API key/site ID — security/CDN/observability modules that shouldn't be active locally.
