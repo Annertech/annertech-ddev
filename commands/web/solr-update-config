@@ -17,6 +17,11 @@ SOLR_MANIFEST=".ddev/addon-metadata/solr/manifest.yaml"
 SOLR_REPO=""
 [ -f "$SOLR_MANIFEST" ] && SOLR_REPO=$(sed -n 's/^repository:[[:space:]]*["'\'']\{0,1\}\([^"'\''[:space:]]*\).*/\1/p' "$SOLR_MANIFEST" | head -n 1)
 
+# Search API Solr keeps endpoint metadata in Drupal state across restarts.
+# Clear it so configset generation detects the current Solr version.
+echo "Clearing cached Solr endpoint data (search_api_solr.endpoint.data) so the current Solr version is detected."
+drush state:delete search_api_solr.endpoint.data
+
 if ./vendor/bin/robo | grep -q 'solr:update-conf'; then
   echo "Running via Robo (configuration found in project level)"
   ./vendor/bin/robo solr:update-conf
