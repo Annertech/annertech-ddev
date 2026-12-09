@@ -3,22 +3,6 @@
 if [[ ! -f "$DDEV_CONFIG" ]]; then
   warn "Upsun: .ddev/config.yaml not found — skipping version checks"
 else
-  DDEV_PHP=$(strip_yaml "$DDEV_CONFIG" | grep -E '^php_version:' | sed 's/php_version:[[:space:]]*//' | tr -d '"' | xargs)
-  UPSUN_PHP=$(strip_yaml "$APP_YAML" | grep -E '^[[:space:]]*type:' | grep 'php:' | sed 's/.*php:\([0-9.]*\).*/\1/' | xargs)
-
-  if [[ -z "$DDEV_PHP" ]]; then
-    warn "Upsun: php_version not set in .ddev/config.yaml — skipping PHP version check"
-  elif [[ -n "$UPSUN_PHP" ]]; then
-    if [[ "$DDEV_PHP" == "$UPSUN_PHP" ]]; then
-      pass "PHP $DDEV_PHP matches between DDEV and Upsun"
-    else
-      fail "PHP version mismatch — DDEV: $DDEV_PHP, Upsun: $UPSUN_PHP"
-    fi
-
-    if [[ "$(printf '%s\n' "$PHP_MIN" "$UPSUN_PHP" | sort -V | head -1)" != "$PHP_MIN" ]]; then
-      warn "PHP $UPSUN_PHP in .platform.app.yaml is below minimum supported version ($PHP_MIN)"
-    fi
-  fi
 
   if [[ -f "$SERVICES_FILE" && -n "$DDEV_DB_VERSION" && -n "$DDEV_DB_TYPE" ]]; then
     UPSUN_DB_VERSION=$(strip_yaml "$SERVICES_FILE" | grep -E "type:.*${DDEV_DB_TYPE}:" | head -1 | sed 's/.*:\([0-9.]*\).*/\1/' | xargs)

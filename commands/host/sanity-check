@@ -53,6 +53,7 @@ LOCK_FILE="$APPROOT/composer.lock"
 DDEV_CONFIG="$APPROOT/.ddev/config.yaml"
 APP_YAML=$(find "$APPROOT" -maxdepth 2 -name ".platform.app.yaml" ! -path "*/.git/*" 2>/dev/null | head -1)
 SERVICES_FILE="$APPROOT/.platform/services.yaml"
+CI_FILE=$(find "$APPROOT/.gitlab-ci.yml" 2>/dev/null)
 ROUTES_FILE="$APPROOT/.platform/routes.yaml"
 
 [[ -f "$APPROOT/.ddev/.env" ]] && source "$APPROOT/.ddev/.env"
@@ -92,6 +93,11 @@ group "DDEV"
 . "$LIB_DIR/check-ddev-solr.sh"
 
 # ════════════════════════════════════════════════════════════════════════════
+group "PHP"
+# ════════════════════════════════════════════════════════════════════════════
+. "$LIB_DIR/check-php-versions.sh"
+
+# ════════════════════════════════════════════════════════════════════════════
 if [[ -n "$APP_YAML" ]] && [[ "$DDEV_UPSTREAM_PROVIDER" == "platform" || "$DDEV_UPSTREAM_PROVIDER" == "upsun" ]]; then
 group "UPSUN"
 # ════════════════════════════════════════════════════════════════════════════
@@ -100,6 +106,13 @@ group "UPSUN"
 . "$LIB_DIR/check-upsun-apcu.sh"
 . "$LIB_DIR/check-drupal-cdn.sh"
 . "$LIB_DIR/check-upsun-botbuster.sh"
+fi
+
+# ════════════════════════════════════════════════════════════════════════════
+if [[ -n "$CI_FILE" ]]; then
+group "GitLab CI"
+# ════════════════════════════════════════════════════════════════════════════
+. "$LIB_DIR/check-gitlab-ci.sh"
 fi
 
 # ── Summary ─────────────────────────────────────────────────────────────────
