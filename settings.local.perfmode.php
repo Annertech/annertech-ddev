@@ -19,13 +19,6 @@ $settings['simple_environment_indicator'] = '#4A0080 LOCAL PERFORMANCE MODE';
 // Stage File Proxy settings.
 $config['stage_file_proxy.settings']['origin'] = getenv('STAGE_FILE_PROXY_URL');
 
-// Override SOLR configuration for DDEV.
-$config['search_api.server.solr']['backend_config']['connector_config']['scheme'] = 'http';
-$config['search_api.server.solr']['backend_config']['connector_config']['host'] = 'solr';
-$config['search_api.server.solr']['backend_config']['connector_config']['port'] = '8983';
-$config['search_api.server.solr']['backend_config']['connector_config']['path'] = '/';
-$config['search_api.server.solr']['backend_config']['connector_config']['core'] = 'dev';
-
 // Override SMTP configuration for DDEV.
 $config['smtp.settings']['smtp_host'] = 'localhost';
 $config['smtp.settings']['smtp_port'] = '1025';
@@ -147,3 +140,14 @@ if (file_exists(DRUPAL_ROOT . '/.behat_testing')) {
   $config['advagg.settings']['enabled'] = TRUE;
   // @todo: Decide on cache-bins for tests
 }
+
+// Solr overrides for DDEV: the project's own copy (added by "ddev solr-setup"),
+// else the add-on template, so projects that have not run it keep working.
+$annertech_solr_settings = __DIR__ . '/settings.local.solr.php';
+if (!is_readable($annertech_solr_settings)) {
+  $annertech_solr_settings = '/var/www/html/.ddev/scripts/templates/solr/settings.local.solr.php';
+}
+if (is_readable($annertech_solr_settings)) {
+  include $annertech_solr_settings;
+}
+unset($annertech_solr_settings);

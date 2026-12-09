@@ -132,7 +132,10 @@ if [ -n "$STAGED_FILES" ]; then
 fi
 
 #
-# Abort commit if you are using an incompatible or unexpected ddev-drupal-solr addon
+# Abort commit if you are using an incompatible or unexpected Solr addon.
+# ddev/ddev-solr (SolrCloud) is the standard, ddev/ddev-drupal-solr v1.2.3 is still
+# accepted for projects not migrated yet (run 'ddev solr-setup' to migrate).
+# Keep the versions in sync with commands/host/sanity-check and commands/host/solr-setup.
 #
 SOLR_MANIFEST_FILE=".ddev/addon-metadata/solr/manifest.yaml"
 STAGED_FILES=$(git diff --cached --name-only | grep -F "$SOLR_MANIFEST_FILE")
@@ -141,18 +144,17 @@ if [ -n "$STAGED_FILES" ]; then
   SOLR_VERSION=$(grep -E '^version:' "$SOLR_MANIFEST_FILE" | awk -F': ' '{print $2}' | tr -d '"' | xargs)
   SOLR_REPO=$(grep -E '^repository:' "$SOLR_MANIFEST_FILE" | awk -F': ' '{print $2}' | tr -d '"' | xargs)
 
-  if [[ "$SOLR_REPO" != "ddev/ddev-drupal-solr" ]]; then
-    echo "COMMIT REJECTED: Unexpected Solr addon repository: '$SOLR_REPO'"
-    echo "Expected: 'ddev/ddev-drupal-solr'"
-    echo "Install the correct addon with: 'ddev add-on get ddev/ddev-drupal-solr --version v1.2.3'"
-    exit 1
-  fi
-
-  if [[ "$SOLR_VERSION" != "v1.2.3" ]]; then
-    echo "COMMIT REJECTED: ddev-drupal-solr version '$SOLR_VERSION' is not supported."
-    echo "Only v1.2.3 is compatible. Install it with: 'ddev add-on get ddev/ddev-drupal-solr --version v1.2.3'"
-    exit 1
-  fi
+  case "$SOLR_REPO:$SOLR_VERSION" in
+    "ddev/ddev-solr:0.10.0") ;;
+    "ddev/ddev-drupal-solr:v1.2.3")
+      echo "WARNING: ddev/ddev-drupal-solr is deprecated, migrate to ddev/ddev-solr with 'ddev solr-setup'."
+      ;;
+    *)
+      echo "COMMIT REJECTED: Unsupported Solr addon '$SOLR_REPO' version '$SOLR_VERSION'."
+      echo "Expected 'ddev/ddev-solr' 0.10.0. Install it with: 'ddev solr-setup'"
+      exit 1
+      ;;
+  esac
 fi
 
 #

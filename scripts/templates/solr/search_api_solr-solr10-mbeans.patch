@@ -1,0 +1,32 @@
+#ddev-generated #annertech-ddev (template, "ddev solr-setup" copies it to patches/ without this line)
+--- a/src/Plugin/SolrConnector/StandardSolrCloudConnector.php
++++ b/src/Plugin/SolrConnector/StandardSolrCloudConnector.php
+@@ -125,6 +125,12 @@
+     $summary = parent::getStatsSummary();
+     $summary['@collection_name'] = '';
+ 
++    // Solr 10 removed the /admin/mbeans handler.
++    if (version_compare($this->getSolrVersion(), '10.0', '>=')) {
++      $summary['@collection_name'] = $this->getCollectionName();
++      return $summary;
++    }
++
+     $query = $this->solr->createPing();
+     $query->setResponseWriter(PingQuery::WT_JSON);
+     $query->addParam('json.nl', 'map');
+--- a/src/SolrConnector/SolrConnectorPluginBase.php
++++ b/src/SolrConnector/SolrConnectorPluginBase.php
+@@ -777,6 +777,13 @@
+       '@index_size' => '',
+     ];
+ 
++    // Solr 10 removed the /admin/mbeans handler, so only the schema version
++    // can be read.
++    if (version_compare($this->getSolrVersion(), '10.0', '>=')) {
++      $summary['@schema_version'] = $this->getSchemaVersionString(TRUE);
++      return $summary;
++    }
++
+     $query = $this->solr->createPing();
+     $query->setResponseWriter(Query::WT_JSON);
+     $query->addParam('json.nl', 'map');
