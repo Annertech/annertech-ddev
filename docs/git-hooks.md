@@ -23,7 +23,7 @@ A multi-check guard over staged files. Any failing check blocks the commit (exit
 5. Checks for a CDN module (Fastly or Cloudflare) enabled in `config/sync/core.extension.yml` while `.platform/routes.yaml` exists; if a CDN is enabled but the routes file doesn't disable Upsun's route cache (`enabled: false` under cache), it blocks with a warning that route cache must be disabled behind a CDN.
 6. Rejects commits with staged files under a `devel_php/` folder.
 7. If `.ddev/addon-metadata/annertech-ddev/manifest.yaml` is staged with no/empty `version:` field, blocks — this implies a dev/unpublished version of the addon is in use.
-8. If `.ddev/addon-metadata/solr/manifest.yaml` is staged, validates that `repository` is exactly `ddev/ddev-drupal-solr` and `version` is exactly `v1.2.3`; otherwise blocks with instructions to install the correct pinned version.
+8. If `.ddev/addon-metadata/solr/manifest.yaml` is staged, accepts `ddev/ddev-solr` 0.10.0, accepts the legacy `ddev/ddev-drupal-solr` v1.2.3 with a deprecation warning, and blocks anything else with instructions to run `ddev solr-setup`.
 
 Exits 0 if no check trips.
 

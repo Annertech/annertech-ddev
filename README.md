@@ -42,6 +42,7 @@ DDEV workflow.
 - - [`protect [on|off|reset]`](commands/host/protect): Enable or disable basic auth on a nixsal hosted dev project - [see file](commands/host/protect)
 - - [`remote-db`](commands/host/remote-db): Get latest DB from live site
 - - [`sanity-check`](commands/host/sanity-check): Sanity-check project settings, configs etc
+- - [`solr-setup`](commands/host/solr-setup): Set up Solr 10 with [ddev-solr](https://github.com/ddev/ddev-solr) (SolrCloud), search_api_solr, the `solr` server and the Upsun service, migrating from ddev-drupal-solr
 - - [`tests`](commands/host/tests): Informs about available tests for current project
 - - [`timew`](commands/host/timew): Tags current timewarrior tracking with Teamwork ID and project name
 - - [`timewarrior-timelog` - `twl`](commands/host/timewarrior-timelog): Log timewarrior summary to a Teamwork task
@@ -64,14 +65,14 @@ DDEV workflow.
 - - [`platform`](commands/web/platform): Run upsun (ex platform.sh) cli inside the web container
 - - [`rector`](commands/web/rector): Run rector automated refactoring inside the web container
 - - [`robo`](commands/web/robo): Runs robo
-- - [`solr:update-config`](commands/web/solr-update-config): Updates SOLR config.zip
+- - [`solr:update-config`](commands/web/solr-update-config): Writes the Upsun Solr config and uploads the configset to the local SolrCloud
 - - [`upsun`](commands/web/upsun): Runs `platform/upsun cli`
 - [Adds container bash aliases](scripts/ddev/homeadditions/.bash_aliases) (`ll`, `groot`) and custom purple prompt matching the local environment color
 - Uses DDEV Hooks to [properly instantiate project for development](config.annertech.yaml)
 - [Adds git hooks](scripts/git-hooks/)
 - [Provides GitLab merge request templates](scripts/templates/gitlab/merge_request_templates/) with comprehensive pre-merge checklist
 - [Customizes NGINX configuration](nginx)
-- Fixes search_api_solr to communicate with local [SOLR](ddev/ddev-drupal-solr) by [default](settings.local.devmode.php#L21) (special overrides might be needed for Pantheon sites)
+- Fixes search_api_solr to communicate with local Solr by [default](settings.local.devmode.php#L21): SolrCloud with basic auth on [ddev-solr](https://github.com/ddev/ddev-solr), a standalone core on the legacy ddev-drupal-solr (special overrides might be needed for Pantheon sites)
 - [Automatically ignores configuration for development modules](settings.local.devmode.php#L170)
 
 ### Automatically disabled

@@ -2,10 +2,25 @@
 #ddev-generated
 #annertech-ddev
 
-## Description: Update SOLR config (config.zip), looks into Robo first to see if a project has a custom described action set for this.
+## Description: Update Solr config: the Upsun conf dir from config.zip, and the local Solr (configset upload on ddev-solr, .ddev/solr/conf on legacy ddev-drupal-solr). Looks into Robo first for a project-level action.
 ## Usage: solr:update-config
 ## Example: "ddev solr:update-config"
 ## ProjectTypes: drupal10,drupal11
+
+# Writes to the local Solr and project files, never run it on a remote environment.
+if [ "$IS_DDEV_PROJECT" != "true" ]; then
+  echo "solr:update-config only runs inside DDEV." >&2
+  exit 1
+fi
+
+SOLR_MANIFEST=".ddev/addon-metadata/solr/manifest.yaml"
+SOLR_REPO=""
+[ -f "$SOLR_MANIFEST" ] && SOLR_REPO=$(sed -n 's/^repository:[[:space:]]*["'\'']\{0,1\}\([^"'\''[:space:]]*\).*/\1/p' "$SOLR_MANIFEST" | head -n 1)
+
+# Search API Solr keeps endpoint metadata in Drupal state across restarts.
+# Clear it so configset generation detects the current Solr version.
+echo "Clearing cached Solr endpoint data (search_api_solr.endpoint.data) so the current Solr version is detected."
+drush state:delete search_api_solr.endpoint.data
 
 if ./vendor/bin/robo | grep -q 'solr:update-conf'; then
   echo "Running via Robo (configuration found in project level)"
@@ -13,19 +28,83 @@ if ./vendor/bin/robo | grep -q 'solr:update-conf'; then
 else
   echo "Running via DDEV addon (no configuration found in project level)."
 
-  drush search-api-solr:get-server-config solr ../config.zip # Hardcode SOLR version? (8.11)
+  # Read Solr version and conf dir from the Platform.sh services file.
+  SERVICES_FILE=".platform/services.yaml"
+  SOLR_VERSION=""
+  [ -f "$SERVICES_FILE" ] && SOLR_VERSION=$(sed -n 's/^[[:space:]]*type:[[:space:]]*["'\'']\{0,1\}solr:\([0-9.]*\).*/\1/p' "$SERVICES_FILE" | head -n 1)
 
-  # DDEV
-  rm .ddev/solr/conf/*
-  unzip config.zip -d .ddev/solr/conf/
-  # @note: This was needed at some point, keep for reference:
-  # sed -i "/solr\.install\.dir/d" .ddev/solr/conf/*
+  if [ -n "$SOLR_VERSION" ]; then
+    SOLR_CONF_DIR=$(sed -n 's/^[[:space:]]*conf_dir:.*["'\'']\(solr-conf\/[^"'\'']*\)["'\''].*/\1/p' "$SERVICES_FILE" | head -n 1)
+    [ -z "$SOLR_CONF_DIR" ] && SOLR_CONF_DIR="solr-conf/${SOLR_VERSION%%.*}.x"
+    PSH_CONF_DIR=".platform/${SOLR_CONF_DIR}"
+    echo "Solr version: ${SOLR_VERSION}, Platform conf dir: ${PSH_CONF_DIR}"
 
-  # PSH
-  rm .platform/solr-conf/8.x/*
-  unzip config.zip -d .platform/solr-conf/8.x/
+    # Upsun runs a standalone core: skip the devmode SolrCloud override so the
+    # config is built for the stored (exported) connector.
+    ANNERTECH_SOLR_NO_CLOUD=1 drush search-api-solr:get-server-config solr ../config.zip "$SOLR_VERSION" || exit 1
 
-  rm config.zip
+    # PSH
+    mkdir -p "$PSH_CONF_DIR"
+    rm -f "$PSH_CONF_DIR"/*
+    unzip config.zip -d "$PSH_CONF_DIR"/
+
+    # Drop conf dirs no uncommented conf_dir in the services file points at any more (e.g.
+    # solr-conf/8.x after an upgrade). They are tracked in git, restore with git checkout.
+    USED_CONF_DIRS=$(sed -n 's/^[[:space:]]*conf_dir:.*["'\'']\(solr-conf\/[^"'\'']*\)["'\''].*/\1/p' "$SERVICES_FILE")
+    for dir in .platform/solr-conf/*/; do
+      [ -d "$dir" ] || continue
+      dir="${dir%/}"
+      if ! printf '%s\n' "$USED_CONF_DIRS" "$SOLR_CONF_DIR" | grep -qxF "${dir#.platform/}"; then
+        echo "Removing unused ${dir}."
+        rm -rf "$dir"
+      fi
+    done
+
+    # Legacy ddev-drupal-solr reads its core config from .ddev/solr/conf.
+    if [ "$SOLR_REPO" != "ddev/ddev-solr" ] && [ -d .ddev/solr/conf ]; then
+      rm -f .ddev/solr/conf/*
+      unzip config.zip -d .ddev/solr/conf/
+      # @note: This was needed at some point, keep for reference:
+      # sed -i "/solr\.install\.dir/d" .ddev/solr/conf/*
+    fi
+
+    rm config.zip
+  else
+    echo "No solr:X.Y service in ${SERVICES_FILE}, skipping the Upsun config."
+  fi
+
+  if [ "$SOLR_REPO" = "ddev/ddev-solr" ]; then
+    # A collection whose replicas are all down cannot be reloaded, e.g. after a Solr major
+    # upgrade (Solr 10 cannot load a Solr 9 schema). Delete it, the upload recreates it.
+    # Only the local index is lost, reindex afterwards. ddev-solr's default credentials.
+    SOLR_AUTH="solr:SolrRocks"
+    # The local collection name comes from the settings.local.solr.php override, not the stored (Upsun) value.
+    SOLR_COLLECTION=$(drush php:eval 'echo \Drupal::config("search_api.server.solr")->get("backend_config.connector_config.core");' 2>/dev/null)
+    SOLR_COLLECTION="${SOLR_COLLECTION:-dev}"
+    # Prints "down" when the collection exists and none of its replicas is active.
+    REPLICA_STATE=$(curl -s -u "$SOLR_AUTH" "http://solr:8983/solr/admin/collections?action=CLUSTERSTATUS&collection=${SOLR_COLLECTION}&wt=json" | php -r '
+      $s = json_decode(stream_get_contents(STDIN), TRUE);
+      $c = $s["cluster"]["collections"][$argv[1]] ?? NULL;
+      if (!$c) { exit; }
+      foreach ($c["shards"] ?? [] as $shard) {
+        foreach ($shard["replicas"] ?? [] as $r) { if (($r["state"] ?? "") === "active") { exit; } }
+      }
+      echo "down";' "$SOLR_COLLECTION")
+    if [ "$REPLICA_STATE" = "down" ]; then
+      echo "Collection '${SOLR_COLLECTION}' has no active replica (old configset?), deleting it so the upload recreates it."
+      curl -s -u "$SOLR_AUTH" "http://solr:8983/solr/admin/collections?action=DELETE&name=${SOLR_COLLECTION}&wt=json" >/dev/null
+    fi
+
+    # SolrCloud: upload the configset and (re)create the collection.
+    echo "Uploading the configset to the local SolrCloud."
+    if ! drush search-api-solr:upload-configset --numShards=1 solr; then
+      echo "Upload failed. Is search_api_solr_admin enabled and Solr running (ddev describe)?" >&2
+      exit 1
+    fi
+  elif [ -z "$SOLR_VERSION" ]; then
+    echo "Nothing to update: no Upsun Solr service and no ddev/ddev-solr add-on." >&2
+    exit 1
+  fi
 fi
 
 #########################################################################################
