@@ -291,7 +291,7 @@ else
 
 ${PLATFORM_SERVICE}:
   type: solr:${LOCAL_SOLR_VERSION}
-  disk: 1024
+  disk: 256
   configuration:
     cores:
       solrcore:
