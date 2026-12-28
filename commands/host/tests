@@ -40,9 +40,7 @@ fi
 
 if [ -f "${DDEV_APPROOT}/tests/behat/behat.yml" ]; then
   echo "${bold}Behat:${normal}"
-  echo "  ddev ssh"
-  echo "  cd tests/behat"
-  echo "  bin/behat"
+  echo "  ddev behat"
 
   if [ "${MULTISITE:-0}" = "1" ]; then
     echo "  ddev robo"

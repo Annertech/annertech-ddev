@@ -3,9 +3,14 @@
 #annertech-ddev
 
 ## Description: Add tags to a Teamwork task
-## Usage: tw-tag-issue [-t task-id]
+## Usage: tw-tag-issue [-t task-id] [--tag NAME|ID]... [--list]
 ## Example: "ddev tw-tag-issue" or "ddev tw-tag-issue -t 17865107"
+## Example: ddev tw-tag-issue -t 17865107 --tag "Bug" --tag "Security"
+## Example: ddev tw-tag-issue --list
 ## Aliases: tw-tag
+
+# Without a terminal (AI agents, CI, pipes) nothing is prompted: tags must come
+# from --tag, and the task ID from -t or the branch name. --list prints all tags.
 
 set -eo pipefail
 
@@ -15,15 +20,28 @@ echo_green()  { echo -e "${GREEN}$1${NC}"; }
 echo_yellow() { echo -e "${YELLOW}$1${NC}"; }
 
 TASK_ID_OVERRIDE=""
-while [[ "$1" == -* ]]; do
+OPT_TAGS=()
+LIST_ONLY=false
+
+need_value() {
+    if [[ $# -lt 2 ]]; then
+        echo_red "Error: $1 needs a value"
+        exit 1
+    fi
+}
+
+while [[ $# -gt 0 ]]; do
   case "$1" in
-    -t) TASK_ID_OVERRIDE="$2"; shift 2 ;;
-    *)  echo_red "Unknown option: $1"; exit 1 ;;
+    -t)     need_value "$@"; TASK_ID_OVERRIDE="$2"; shift 2 ;;
+    --tag)  need_value "$@"; OPT_TAGS+=("$2"); shift 2 ;;
+    --list) LIST_ONLY=true; shift ;;
+    *)      echo_red "Unknown option: $1"; exit 1 ;;
   esac
 done
 
 LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/_lib"
 . "$LIB_DIR/tw-curl.sh"
+. "$LIB_DIR/tw-tty.sh"
 
 TW_API_KEY="${TEAMWORK_API_KEY:-}"
 DOMAIN="${TEAMWORK_DOMAIN:-}"
@@ -37,6 +55,16 @@ if ! command -v jq &> /dev/null; then
     exit 1
 fi
 
+# Print all available tags and stop, so agents can pick valid --tag values
+if $LIST_ONLY; then
+    tw_curl -s "https://${DOMAIN}/tags.json" | jq -r '.tags[] | "\(.id)\t\(.name)"'
+    exit 0
+fi
+
+if [[ ${#OPT_TAGS[@]} -eq 0 ]] && ! tw_has_tty; then
+    tw_need_flag "tags" "--tag NAME|ID (repeatable), see --list"
+fi
+
 # Get Task ID
 if [[ -n "$TASK_ID_OVERRIDE" ]]; then
     TASK_ID="$TASK_ID_OVERRIDE"
@@ -46,6 +74,7 @@ else
         TASK_ID="${BASH_REMATCH[1]}"
         echo_yellow "Using task ID from branch: T-${TASK_ID}"
     else
+        tw_has_tty || tw_need_flag "a task ID (none in the branch name)" "-t TASK_ID"
         echo_yellow "No task ID found in branch name."
         read -e -r -p "Enter task ID: " TASK_ID
         if [[ -z "$TASK_ID" ]]; then
@@ -82,11 +111,26 @@ if [[ -z "$TAG_LIST" ]]; then
     exit 1
 fi
 
-# Select tags to add (TAB for multi-select)
-SELECTION=$(echo "$TAG_LIST" | \
-    fzf --multi --reverse --height=50% \
-        --header="Select tags to add (TAB to multi-select)" \
-        --delimiter=$'\t' --with-nth=2)
+if [[ ${#OPT_TAGS[@]} -gt 0 ]]; then
+    # Exact match on ID or name (case-insensitive), no prompt
+    SELECTION=""
+    for wanted in "${OPT_TAGS[@]}"; do
+        match=$(echo "$TAG_LIST" | awk -F'\t' -v w="$wanted" \
+            '$1 == w || tolower($2) == tolower(w) { print; exit }')
+        if [[ -z "$match" ]]; then
+            echo_red "Error: tag '$wanted' not found. Run with --list to see available tags."
+            exit 1
+        fi
+        SELECTION+="${match}"$'\n'
+    done
+    SELECTION="${SELECTION%$'\n'}"
+else
+    # Select tags to add (TAB for multi-select)
+    SELECTION=$(echo "$TAG_LIST" | \
+        fzf --multi --reverse --height=50% \
+            --header="Select tags to add (TAB to multi-select)" \
+            --delimiter=$'\t' --with-nth=2)
+fi
 
 if [[ -z "$SELECTION" ]]; then
     echo_yellow "No tags selected. Aborting."

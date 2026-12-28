@@ -175,6 +175,7 @@ post_install_actions:
   # Remove deprecated commands
   - grep -qs '^#annertech-ddev$' ${DDEV_APPROOT}/.ddev/commands/host/_lib/check-drupal-settings-readonly.sh && rm -f ${DDEV_APPROOT}/.ddev/commands/host/_lib/check-drupal-settings-readonly.sh || true
   - rm -f ${DDEV_APPROOT}/.ddev/scripts/other/dotenvsetter.sh || true
+  - grep -qs '^#annertech-ddev$' ${DDEV_APPROOT}/.ddev/commands/host/_lib/upsun-fastly-api-token.sh && rm -f ${DDEV_APPROOT}/.ddev/commands/host/_lib/upsun-fastly-api-token.sh || true
   - rm -f ${DDEV_APPROOT}/.ddev/commands/host/upsun-command-center-python || true
   - rm -f ${DDEV_APPROOT}/.ddev/commands/host/platform-ulitool || true
   - rm -f ${DDEV_APPROOT}/.ddev/commands/host/platform-resume || true
