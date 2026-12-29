@@ -44,9 +44,6 @@ jobs:
               - lifecycle hooks in config.annertech.yaml
               - settings.*.php (settings.local.devmode.php, settings.local.perfmode.php)
 
-            IGNORE everything related to Varnish (scripts/varnish/, VCL configs).
-            Do NOT document Varnish.
-
             If docs/ does not exist, create it covering the scope above.
             Read the actual changed files so the prose is accurate. Edit the
             doc files in place. Do NOT run git commit or git push yourself -

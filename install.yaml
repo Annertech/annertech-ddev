@@ -36,7 +36,6 @@ pre_install_actions:
     # The renovate template shipped without #ddev-generated, so DDEV refuses to
     # replace it on update. Drop the unmarked copy and let project_files reinstall it.
     for file in "${DDEV_APPROOT}/.ddev/scripts/renovate/renovate.json" \
-                "${DDEV_APPROOT}/.ddev/scripts/renovate/renovate.lockfile-only.json" \
                 "${DDEV_APPROOT}/.ddev/scripts/renovate/README.md" \
                 "${DDEV_APPROOT}/.ddev/scripts/renovate/TESTING.md"; do
       if [ -f "${file}" ] && ! grep -q '#ddev-generated' "${file}"; then
@@ -187,6 +186,94 @@ post_install_actions:
   - rm -f ${DDEV_APPROOT}/.ddev/commands/web/platform-disk-helper || true
   - rm -f ${DDEV_APPROOT}/.ddev/commands/web/platform-log-checker || true
   - rm -f ${DDEV_APPROOT}/.ddev/scripts/git-hooks/pre-push.wip || true
+  - rm -f ${DDEV_APPROOT}/.ddev/scripts/renovate/renovate.lockfile-only.json || true
+  # Retired prompts (HTML comment marker).
+  - |
+    #ddev-description:Removing retired prompts
+    for f in access-log-forensics backstop-init csp-violation-triage; do
+      file=${DDEV_APPROOT}/.ddev/scripts/prompts/${f}.md
+      if [ -f "${file}" ] && grep -q 'ddev-generated' "${file}"; then
+        rm -f "${file}"
+      fi
+    done
+    rmdir ${DDEV_APPROOT}/.ddev/scripts/prompts 2>/dev/null || true
+  - |
+    #ddev-description:Removing retired script samples
+    for file in ${DDEV_APPROOT}/.ddev/scripts/command-samples/nixsal_multisite_sample \
+                ${DDEV_APPROOT}/.ddev/scripts/ddev/web-build/Dockerfile.imagemagick.example; do
+      if [ -f "${file}" ] && grep -q '^#ddev-generated$' "${file}"; then
+        rm -f "${file}"
+      fi
+    done
+    rmdir ${DDEV_APPROOT}/.ddev/scripts/command-samples ${DDEV_APPROOT}/.ddev/scripts/ddev/web-build 2>/dev/null || true
+  # Removed web commands and the Varnish/Bruno templates. Keep anything a
+  # project changed (no #ddev-generated), drop the rest.
+  - |
+    #ddev-description:Removing retired web commands and Varnish/Bruno templates
+    for f in install-varnish install-bruno upsun-node-patch solr-update-config; do
+      file=${DDEV_APPROOT}/.ddev/commands/web/${f}
+      if [ -f "${file}" ] && grep -q '^#ddev-generated$' "${file}" && grep -q '^#annertech-ddev$' "${file}"; then
+        rm -f "${file}"
+      fi
+    done
+    if [ -d ${DDEV_APPROOT}/.ddev/scripts/varnish ]; then
+      find ${DDEV_APPROOT}/.ddev/scripts/varnish -type f -exec grep -q '#ddev-generated' {} \; -delete
+      find ${DDEV_APPROOT}/.ddev/scripts/varnish -depth -type d -empty -delete
+      if [ -d ${DDEV_APPROOT}/.ddev/scripts/varnish ]; then
+        echo "NOTE: ${DDEV_APPROOT}/.ddev/scripts/varnish has files without #ddev-generated, left in place."
+      fi
+    fi
+  # Removed host commands: drop unmodified copies. git add below stages the deletion.
+  - |
+    #ddev-description:Removing retired host commands
+    for f in \
+      ai-prompts \
+      check-ip \
+      drupal-sa-card-maker \
+      glab-clone \
+      holdmybeer \
+      open-board \
+      open-issue \
+      package-checker \
+      package-checker-and-card-maker \
+      php-checker \
+      services-checker \
+      renovate-dashboard \
+      teamwork-operations \
+      timew \
+      timewarrior-timelog \
+      travel-mode \
+      tw-batch-card-maker \
+      tw-comment \
+      tw-description \
+      tw-new \
+      tw-tag-issue \
+      tw-timelog \
+      upsun-command-center-bash \
+      upsun-dashboard \
+      _lib/upsun-activities.sh \
+      _lib/upsun-activity-in-progress.sh \
+      _lib/upsun-backup.sh \
+      _lib/upsun-dashboard.sh \
+      _lib/upsun-disk-helper.sh \
+      _lib/upsun-download-access-log.sh \
+      _lib/upsun-drupal-config-status.sh \
+      _lib/upsun-log-checker-goaccess.sh \
+      _lib/upsun-log-checker.sh \
+      _lib/upsun-resume.sh \
+      _lib/upsun-ssh.sh \
+      _lib/upsun-uli.sh \
+      _lib/mask_ips.py \
+      _lib/tw-tty.sh \
+      ; do
+      file="${DDEV_APPROOT}/.ddev/commands/host/${f}"
+      [ -f "${file}" ] || continue
+      if grep -q '^#ddev-generated$' "${file}" && grep -q '^#annertech-ddev$' "${file}"; then
+        rm -f "${file}"
+      else
+        echo "NOTE: ${file} is no longer shipped but was modified here, so it is left in place."
+      fi
+    done
   # Remove all old global commands (no longer installing globally)
   - rm -f ~/.ddev/commands/host/platform-ulitool || true
   - rm -f ~/.ddev/commands/host/platform-resume || true
@@ -202,13 +289,10 @@ post_install_actions:
   - rm -f ~/.ddev/commands/host/drupal-updater || true
   - rm -f ~/.ddev/commands/host/githooks || true
   - rm -f ~/.ddev/commands/host/login || true
-  - rm -f ~/.ddev/commands/host/open-issue || true
   - rm -f ~/.ddev/commands/host/protect || true
   - rm -f ~/.ddev/commands/host/remote-db || true
   - rm -f ~/.ddev/commands/host/t-url || true
   - rm -f ~/.ddev/commands/host/timelog || true
-  - rm -f ~/.ddev/commands/host/timew || true
-  - rm -f ~/.ddev/commands/host/travel-mode || true
   - rm -f ~/.ddev/commands/host/uptools || true
   - rm -f ~/.ddev/commands/host/upbash || true
   - rm -f ~/.ddev/commands/web/behat || true
