@@ -1,0 +1,77 @@
+#ddev-generated
+#annertech-ddev
+
+GITLAB_CI="$APPROOT/.gitlab-ci.yml"
+
+if [[ ! -f "$GITLAB_CI" ]]; then
+  warn "GitLab CI: .gitlab-ci.yml not found — skipping CI variable checks"
+else
+
+  # ---------------------------------------------------------------------------
+  # Extract CI variables
+  # ---------------------------------------------------------------------------
+
+  CI_WEB_ROOT=$(grep -E '^[[:space:]]*WEB_ROOT:' "$GITLAB_CI" \
+    | head -1 \
+    | sed 's/.*WEB_ROOT:[[:space:]]*//' \
+    | tr -d '"' \
+    | xargs)
+
+  CI_HOSTING_PROVIDER=$(grep -E '^[[:space:]]*HOSTING_PROVIDER:' "$GITLAB_CI" \
+    | head -1 \
+    | sed 's/.*HOSTING_PROVIDER:[[:space:]]*//' \
+    | tr -d '"' \
+    | xargs)
+
+  # ---------------------------------------------------------------------------
+  # WEB_ROOT ↔ DDEV docroot
+  # ---------------------------------------------------------------------------
+
+  DDEV_DOCROOT=$(strip_yaml "$DDEV_CONFIG" \
+    | grep -E '^docroot:' \
+    | sed 's/docroot:[[:space:]]*//' \
+    | tr -d '"' \
+    | xargs)
+
+  if [[ -z "$CI_WEB_ROOT" ]]; then
+    warn "GitLab CI: WEB_ROOT not found"
+  elif [[ -n "$DDEV_DOCROOT" ]]; then
+    if [[ "$CI_WEB_ROOT" == "$DDEV_DOCROOT" ]]; then
+      pass "WEB_ROOT matches DDEV docroot ($CI_WEB_ROOT)"
+    else
+      warn "WEB_ROOT mismatch — DDEV docroot: $DDEV_DOCROOT, GitLab CI: $CI_WEB_ROOT"
+    fi
+  fi
+
+  # ---------------------------------------------------------------------------
+  # HOSTING_PROVIDER ↔ DDEV_UPSTREAM_PROVIDER
+  # ---------------------------------------------------------------------------
+
+  EXPECTED_HOSTING_PROVIDER=""
+
+  case "$DDEV_UPSTREAM_PROVIDER" in
+    platform|upsun)
+      EXPECTED_HOSTING_PROVIDER="platformsh"
+      ;;
+    acquia)
+      EXPECTED_HOSTING_PROVIDER="acquia"
+      ;;
+    pantheon)
+      EXPECTED_HOSTING_PROVIDER="pantheon"
+      ;;
+    *)
+      EXPECTED_HOSTING_PROVIDER="$DDEV_UPSTREAM_PROVIDER"
+      ;;
+  esac
+
+  if [[ -z "$CI_HOSTING_PROVIDER" ]]; then
+    warn "GitLab CI: HOSTING_PROVIDER not found"
+  elif [[ -n "$EXPECTED_HOSTING_PROVIDER" ]]; then
+    if [[ "$CI_HOSTING_PROVIDER" == "$EXPECTED_HOSTING_PROVIDER" ]]; then
+      pass "HOSTING_PROVIDER matches DDEV upstream provider ($CI_HOSTING_PROVIDER)"
+    else
+      warn "HOSTING_PROVIDER mismatch — DDEV: $EXPECTED_HOSTING_PROVIDER, GitLab CI: $CI_HOSTING_PROVIDER"
+    fi
+  fi
+
+fi
